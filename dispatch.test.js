@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { advance, day, economy, newGame, resetRun } from './game.js'
+import { achievements, advance, badges, day, economy, newGame, resetRun } from './game.js'
+import { gates, phases } from './catalog.js'
 import { decode, encode } from './save.js'
-import { buildGenerator, claimContract, dispatchReady, loadDispatch, resolveEvent, updateDispatch } from './dispatch.js'
+import { buildGenerator, claimContract, dispatchReady, encounters, loadDispatch, resolveEvent, updateDispatch } from './dispatch.js'
 
 test('prestige keeps blueprint rights and bonuses, not generators or another payout', () => {
   const s = newGame()
@@ -56,6 +57,52 @@ test('a pending event survives offline time without expiring or banking more rew
   assert.deepEqual(state.stock, earned)
 })
 
+test('each phase cycles through its own events across reloads, with no back-to-back repeats', () => {
+  let s = newGame()
+  for (let phase = 0; phase < phases.length; phase++) {
+    if (phase) s.tech[gates[phase - 1]] = 1
+    s.phase = phase
+    const unseen = new Set(Object.keys(encounters).filter(id => encounters[id].phase === phase))
+    let previous
+    do {
+      advance(s, s.dispatch.nextAt - s.time)
+      const id = s.dispatch.pending
+      assert.ok(unseen.delete(id), `duplicate or out-of-phase event: ${id}`)
+      assert.ok(resolveEvent(s, economy(s), id, 0))
+      previous = id
+      s = decode(encode(s, 0), 0).state
+    } while (unseen.size)
+    advance(s, s.dispatch.nextAt - s.time)
+    assert.notEqual(s.dispatch.pending, previous)
+    assert.ok(resolveEvent(s, economy(s), s.dispatch.pending, 0))
+  }
+  assert.ok(s.awards.some(i => badges[i].name === 'Please Hold'))
+})
+
+test('old saves credit milestones once and prestige keeps awards but resets event counts', () => {
+  const old = newGame()
+  old.phase = 3
+  for (const gate of gates) old.tech[gate] = 1
+  old.awards = [1]
+  old.rockets.bottle = 25
+  delete old.dispatch.answered
+  delete old.dispatch.seen
+  const s = decode(encode(old, 0), 75000).state
+  const titles = state => state.awards.map(i => badges[i].name)
+  assert.ok(titles(s).includes('Lift Off'))
+  assert.ok(titles(s).includes('Return for Deposit'))
+  const id = s.dispatch.pending
+  assert.ok(resolveEvent(s, economy(s), id, 0))
+  assert.equal(resolveEvent(s, economy(s), id, 0), false)
+  achievements(s)
+  achievements(s)
+  assert.equal(s.dispatch.answered, 1)
+  const next = resetRun(s)
+  assert.equal(next.dispatch.answered, 0)
+  assert.equal(titles(next).filter(name => name === 'Is This Thing On?').length, 1)
+  assert.equal(titles(next).filter(name => name === 'Return for Deposit').length, 1)
+})
+
 test('a blocked response spends nothing and replacing an event bonus removes the old one', () => {
   const s = newGame()
   const initial = economy(s)
@@ -89,6 +136,8 @@ test('imports reject forged generators, unearned phase rewards and inherited nam
     { status: { atlas: 2 } }, { status: { weather: 1 } }, { status: { fair: 0.5 } },
     { status: { ['__proto__']: 1 } }, { nextAt: Infinity }, { nextAt: -1 },
     { pending: 'toString', nextAt: 0 }, { pending: 'debris', nextAt: 0 }, { focus: 'dna' },
+    { answered: -1 }, { answered: 2, seen: ['grant', 'grant'] }, { answered: 1, seen: ['flare'] },
+    { answered: 1, seen: ['grant'], pending: 'grant', nextAt: 0 },
   ]) assert.throws(() => loadDispatch({ ...s.dispatch, ...invalid }, s))
   const veteran = newGame(1)
   assert.throws(() => loadDispatch({ ...veteran.dispatch, status: { weather: 2 } }, veteran))

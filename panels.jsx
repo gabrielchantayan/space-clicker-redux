@@ -1,18 +1,43 @@
 /** @jsx h */
 import { h, Fragment } from 'preact'
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { Boxes, Users, ScrollText, ChevronRight, ChevronLeft, Hammer, FlaskConical, BriefcaseBusiness, Orbit, Minus, Plus, LockKeyhole, Check } from 'lucide-preact'
+import { useState } from 'preact/hooks'
+import { Boxes, Users, ScrollText, Rocket, Building2, Hammer, FlaskConical, BriefcaseBusiness, Orbit, Minus, Plus, LockKeyhole, Check, Dna, Globe, Satellite, ArrowLeftRight, ListChecks, Settings2, Sparkles, Factory, ArrowUpToLine, Trophy } from 'lucide-preact'
+import { Achievements } from './achievements.jsx'
 import { Art, Product, Quantities, Yield, clock, fmt, gains, list, storageHint } from './ui.jsx'
 import { affordable } from './model.js'
 import { Automation } from './automation.jsx'
 import { Missions } from './dispatch.jsx'
 import { dispatchReady } from './dispatch.js'
 import { Atlas } from './galaxy.jsx'
+import { Frontier } from './frontier.jsx'
+import { frontierRemaining } from './frontier.js'
+import { requirements, missingRequirement } from './requirements.js'
 import { Specialization, Megastructures } from './civilization.jsx'
 import { remaining } from './civilization.js'
 import { resources, markets, buildings, salvage, jobs, careers, upgrades, evolution, projects, missions, offers, worlds, milestones, phases } from './catalog.js'
-import { idle, assign, hireCost, maxFlat, recruit, jobInput, crewBonus, crewRate, clickYield, gather, quote, unlocked, buy, learn, promote, multiplier, productionUnits, salvageLimit, recycle, growthCost, settle, depart, trade, worldCost, totalWorlds, prestigeGain } from './game.js'
+import { idle, assign, hireCost, maxFlat, recruit, jobInput, crewBonus, crewRate, clickYield, gather, quote, unlocked, buy, learn, promote, multiplier, productionUnits, salvageCost, salvageLimit, recycle, growthCost, settle, depart, trade, worldCost, totalWorlds, prestigeGain, resting, idleEfficiency, flightTime, expeditionMinerals, expeditionDNA, badges, ownership } from './game.js'
 
+const stockList = phases.map((_, phase) => Object.entries(resources).filter(([, r]) => r[1] === phase))
+function buildingType(item) {
+  if (item.storage) return 'Storage'
+  if (item.housing || item.capacity) return 'Workforce & housing'
+  const { ship, food, water, biomass, xp, ambition, data, dna } = item.output
+  if (ship) return 'Shipyards'
+  if (food || water || biomass) return 'Life support'
+  if (xp || ambition || data || dna) return 'Science & education'
+  return 'Extraction & processing'
+}
+
+// Catalog order is the build sequence within each era or building type.
+const listings = {}
+for (const group in markets) {
+  const sections = {}
+  for (const [id, item] of Object.entries(markets[group])) {
+    const label = group === 'buildings' ? buildingType(item) : phases[item.phase]
+    ;(sections[label] ??= []).push([id, item])
+  }
+  listings[group] = Object.entries(sections)
+}
 const unlocks = {}
 for (const building of Object.values(buildings)) {
   if (building.requires) (unlocks[building.requires] ??= []).push(building.name)
@@ -28,36 +53,38 @@ function bubble(el, n) {
   text.onanimationend = () => text.remove()
 }
 export function Resources({ s, e, f, act, moving }) {
-  const [page, setPage] = useState(s.phase)
-  const phase = Math.min(s.phase, page)
-  const keys = Object.keys(resources).filter(k => resources[k][1] === phase)
-  const primary = phase ? keys : keys.slice(0, 4)
-  const count = k => <span class="amount" title={`${s.stock[k].toFixed(2)} ${resources[k][0]}`}>{fmt(s.stock[k], 2, true)}{isFinite(e.cap[k]) && <small class={s.stock[k] >= e.cap[k] ? 'gold' : ''}> / {fmt(e.cap[k])}</small>}</span>
+  const efficiency = resting(s) ? idleEfficiency : 1
   return <section class="panel resources">
-    <div class="heading"><h2><Boxes/>Resources</h2>{s.phase > 0 && <div class="pager"><button aria-label="Previous resources" disabled={!phase} onClick={() => setPage(phase - 1)}><ChevronLeft/></button>{phases[phase]}<button aria-label="Next resources" disabled={phase === s.phase} onClick={() => setPage(phase + 1)}><ChevronRight/></button></div>}</div>
-    <div class="resource-list">{primary.map(k => {
-      const [name, , action] = resources[k]
+    <div class="heading"><h2><Boxes/>Resources</h2>
+      {efficiency < 1 && <small>Night shift · {efficiency * 100}%</small>}
+    </div>
+    <div class="resource-list">{stockList.map((items, phase) => phase <= s.phase &&
+      <div key={phase} role="group" aria-label={phases[phase]}>{items.map(([k, [name, , action]]) => {
+      const full = s.stock[k] >= e.cap[k]
+      const tip = k === 'xp' ? 'Earned by Tinkerers, rockets and buildings' : k === 'copper' || k === 'circuits' ? `Find in ${k === 'copper' ? 'scrap' : 'bottles'} or salvage in Workshop` : ''
       return <div key={k} class="resource">
-        <strong><Art id={k} size={32}/>{name}</strong>{count(k)}<Yield n={f.rate[k]}/>
-        {action ? <button class="action" disabled={s.stock[k] >= e.cap[k]} title={`${k === 'dolans' ? careers[s.career][0] + ' · ' : ''}+${fmt(clickYield(s,e,k),2)} ${name} per click`} onClick={event => {
+        <strong title={tip}><Art id={k}/>{name}</strong>
+        <div class="amount" title={`${s.stock[k].toFixed(2)} ${name}`}>
+          {fmt(s.stock[k], 2)}{isFinite(e.cap[k]) && <small class={full ? 'gold' : ''}> / {fmt(e.cap[k])}</small>}
+        </div>
+        <Yield n={f.rate[k] * efficiency}/>
+        {action ? <button class="action" disabled={full} title={`${k === 'dolans' ? careers[s.career][0] + ' · ' : ''}+${fmt(clickYield(s,e,k),2)} ${name} per click`} onClick={event => {
           const element = event.currentTarget
           const gained = act(() => gather(s, e, k), false)
           if (moving && gained) bubble(element, gained)
-        }}>{action}</button> : <span class="passive">×{fmt(e.mult[k],2)} production</span>}
+        }}>{action}</button> : <small class="passive" title={`${name} production multiplier`}>×{fmt(e.mult[k],2)}</small>}
       </div>
-    })}</div>
-    {!phase && <div class="secondary">{keys.slice(4).map(k => <div key={k} title={k === 'xp' ? 'Earned by Tinkerers, rockets and buildings' : `Rare find from ${k === 'copper' ? 'scrap' : 'bottles'} · Max ${fmt(e.cap[k])}`}><Art id={k} size={23}/><span>{resources[k][0]}</span><b>{fmt(s.stock[k], 2, k === 'xp')}</b>{k === 'xp' && f.rate.xp > 0 && <Yield n={f.rate.xp}/>}</div>)}</div>}
+    })}</div>)}</div>
   </section>
 }
-export function Workers({ s, e, f, act }) {
+function Workers({ s, e, f, act }) {
   const [qty, set] = useState(1)
   const available = idle(s)
   const max = maxFlat(s, hireCost, e.capacity - s.workers)
   const n = qty === Infinity ? Math.max(1, max) : qty
-  return <section class="panel workforce">
-    <div class="heading"><h2><Users/>Workforce</h2><span class="capacity" title="Helpers hired / capacity"><Art id="worker" size={24}/>{s.workers}<small>/ {fmt(e.capacity)}</small></span></div>
-    <div class="work-body">
-      <div class="recruit"><button class="action" disabled={max < n} onClick={() => act(() => recruit(s, e, n))}>Recruit helper{n > 1 && ` ×${fmt(n)}`}</button><span><Art id="dolans" size={20}/>{fmt(hireCost.dolans * n)} Dolans</span></div>
+  return <div class="work-body">
+      <div class="recruit"><button class="action" disabled={max < n} onClick={() => act(() => recruit(s, e, n))}>Recruit helper{n > 1 && ` ×${fmt(n)}`}</button><span><Art id="dolans" size={20}/>{fmt(hireCost.dolans * n)} Dolans</span><span>Hired {s.workers} / {fmt(e.capacity)}</span></div>
+      {e.capacity === s.workers && <div class="locked">Build a Garage for more helpers.</div>}
       <div class="work-label"><span>Unassigned <b class="gold">{available}</b></span><Quantities value={qty} set={set}/></div>
       {Object.entries(jobs).map(([id, job]) => {
         if (!unlocked(s, job)) return null
@@ -84,7 +111,6 @@ export function Workers({ s, e, f, act }) {
         </div>
       })}
     </div>
-  </section>
 }
 export function Activity({ s }) {
   if (!s.events.length) return null
@@ -94,57 +120,115 @@ export function Activity({ s }) {
 }
 
 function Salvage({ s, e, act, qty }) {
-  return <Fragment>{Object.entries(salvage).map(([key, { component, amount }]) => {
+  return <Fragment>{Object.entries(salvage).map(([key, { component }]) => {
+    const amount = salvageCost(s, key)
     const limit = salvageLimit(s, e, key)
-    const n = qty === Infinity ? Math.max(1, limit) : qty
-    const full = s.stock[component] + n > e.cap[component]
+    const n = qty === Infinity ? limit : qty
+    const full = s.stock[component] + Math.max(1, n) > e.cap[component]
     return <Product key={key} s={s} e={e} icon={component} name={resources[component][0]}
-      detail={`${fmt(s.stock[component])} / ${fmt(e.cap[component])} · +${fmt(n)} from ${fmt(amount * n)} ${resources[key][0]}`}
+      detail={`${fmt(s.stock[component])} / ${fmt(e.cap[component])} · ${fmt(amount * (n || 1))} ${resources[key][0]}${n ? '' : ' per unit'}`}
       extra={full && <span class="locked">Not enough storage</span>}>
-      <button class="action buy" disabled={n > limit} onClick={() => act(() => recycle(s,e,key,n), false)}>Salvage</button>
+      <button class="action buy" disabled={!n || n > limit} onClick={() => act(() => recycle(s,e,key,n), false)}>Salvage ×{n.toLocaleString('en-US')}</button>
     </Product>
   })}</Fragment>
 }
-function Market({ s, e, f, act, group, qty }) {
+function MarketRow({ s, e, f, act, group, qty, id, item }) {
+  const owned = s[group][id], { cost, n, ok } = quote(s, e, group, id, qty)
+  const next = milestones.find(m => m > owned)
+  const units = productionUnits(owned + n) - productionUnits(owned)
+  let detail = '', extra
+  if (item.boost) {
+    detail = Object.entries(item.boost).map(([k, percent]) =>
+      `${resources[k][0]} +${percent * owned}% → +${percent * (owned + n)}%`).join(' · ')
+  } else if (item.output) detail = gains(e, f, item.output, units)
+  else if (item.storage) detail = `Store +${list(item.storage, '', units)}`
+  else if (item.capacity) detail = `+${fmt(item.capacity * n)} helper capacity`
+  else if (item.housing) detail = `+${fmt(item.housing * n)} population capacity`
+  if (item.land) detail += ` · ${fmt(item.land * n)} land`
+  const doubles = next && (item.output || item.storage)
+  if (item.land * n > e.land) extra = <span class="locked">Settle another world for land</span>
+  else if (doubles && next <= owned + n) extra = <span class="good">×{multiplier(owned + n)} milestone</span>
+  const track = ownership[group][id]
+  let bonus = 0
+  for (const key of track.ids) {
+    const { target, percent } = badges[key]
+    if (target > owned + n) break
+    if (target > owned && !s.awards.includes(key)) bonus += percent
+  }
+  return <Product item={id} s={s} e={e} icon={item.icon} name={item.name} owned={owned} detail={detail} cost={cost}
+    extra={<Fragment>{extra}{bonus > 0 && <div class="detail gold">Achievement · +{bonus}% {resources[track.resource][0]} permanently</div>}</Fragment>}>
+    <button class="action buy" title={`${list(cost)}${doubles ? ` · Double at ${next} owned` : ''}`} disabled={!ok}
+      onClick={() => act(() => buy(s, e, group, id, qty))}>{item.boost ? 'Upgrade' : 'Build'}{n > 1 && ` ×${fmt(n)}`}</button>
+  </Product>
+}
+const newestRockets = [...listings.rockets].reverse()
+function Market(props) {
+  const { s, group, go } = props
+  const [latest, setLatest] = useState(false)
+  const sections = latest ? newestRockets : listings[group]
   return <Fragment>
-    {group === 'workshop' && <Salvage s={s} e={e} act={act} qty={qty}/>}
-    {Object.entries(markets[group]).map(([id, item]) => {
-      if (!unlocked(s, item)) return null
-      const owned = s[group][id], { cost, n, ok } = quote(s, e, group, id, qty)
-      if (item.boost) {
-        const detail = Object.entries(item.boost).map(([k, percent]) =>
-          `${resources[k][0]} +${percent * owned}% → +${percent * (owned + n)}%`).join(' · ')
-        return <Product key={id} s={s} e={e} icon={item.icon} name={item.name} owned={owned} detail={detail} cost={cost}>
-          <button class="action buy" disabled={!ok} title={list(cost)} onClick={() => act(() => buy(s, e, group, id, qty))}>Upgrade{n > 1 && ` ×${fmt(n)}`}</button>
-        </Product>
-      }
-      const units = productionUnits(owned + n) - productionUnits(owned)
-      const next = milestones.find(m => m > owned)
-      let detail = item.output ? gains(e, f, item.output, units) : ''
-      if (item.storage) detail = `Store +${list(item.storage, '', units)}`
-      if (item.capacity) detail = `+${fmt(item.capacity * n)} helper capacity`
-      if (item.housing) detail = `+${fmt(item.housing * n)} population capacity`
-      if (item.land) detail += ` · ${fmt(item.land * n)} land`
-      return <Product key={id} s={s} e={e} icon={item.icon} name={item.name} owned={owned} detail={detail} cost={cost}
-        extra={item.land && item.land * n > e.land ? <span class="locked">Settle another world for land</span> :
-          next <= owned + n && (item.output || item.storage) && <span class="good">×{multiplier(owned + n)} milestone</span>}>
-        <button class="action buy" title={`${list(cost)}${next && (item.output || item.storage) ? ` · Double at ${next} owned` : ''}`} disabled={!ok} onClick={() => act(() => buy(s, e, group, id, qty))}>Build{n > 1 && ` ×${fmt(n)}`}</button>
-      </Product>
+    {group === 'workshop' && <Salvage {...props}/>}
+    {group === 'rockets' && s.phase > 0 && <div class="order">Era
+      <button aria-pressed={!latest} onClick={() => setLatest(false)}>Earliest first</button>
+      <button aria-pressed={latest} onClick={() => setLatest(true)}>Latest first</button>
+    </div>}
+    {sections.map(([name, entries]) => {
+      const visible = entries.filter(([, item]) => unlocked(s, item))
+      if (!visible.length) return null
+      const next = entries.find(([, item]) => item.phase <= s.phase && item.requires && !s.tech[item.requires])
+      return <Fragment key={name}>
+        {(group !== 'rockets' || s.phase > 0) && <h3 class="section-title">{name}</h3>}
+        {visible.map(([id, item]) => <MarketRow key={id} {...props} id={id} item={item}/>)}
+        {next && <div class="note">
+          <button class="text" onClick={() => go('Research', next[1].requires)}>
+            <LockKeyhole/>{next[1].name} · Research {upgrades[next[1].requires].name} →
+          </button>
+        </div>}
+      </Fragment>
     })}
   </Fragment>
 }
-function Research({ s, e, act, items, open }) {
-  return <Fragment>{Object.entries(items).filter(([,item]) => item.phase <= s.phase).sort(([a, x],[b, y]) => s.tech[a] - s.tech[b] || y.phase - x.phase).map(([id, item]) => {
+const researchByEra = phases.map((name, phase) => ({
+  name, phase, ids: Object.keys(upgrades).filter(id => upgrades[id].phase === phase),
+})).reverse()
+function Research({ s, e, act, items, open, go }) {
+  function row(id) {
+    const item = items[id]
     const done = s.tech[id], locked = !unlocked(s, item)
-    const effect = Object.entries(item.mult || {}).map(([k, v]) => `×${fmt(v)} ${resources[k][0]}`)
+    const effect = Object.entries(item.mult || {}).map(([k, v]) => `×${fmt(v,2)} ${resources[k][0]}`)
     if (item.effect) effect.push(item.effect)
     if (unlocks[id]) effect.push(`Unlock ${unlocks[id].join(', ')}`)
-    return <Product key={id} icon={item.icon} name={item.name} s={s} e={e} cost={!done && item.cost} detail={effect.join(' · ')}
-      extra={locked && <span class="locked"><LockKeyhole size={12}/>Requires {upgrades[item.requires]?.name || evolution[item.requires]?.name}</span>}>
-      {done ? <span class="done"><Check/>Done</span> : <button class="action buy" title={list(item.cost)} disabled={locked || !affordable(s,item.cost)} onClick={() => act(() => learn(s,id))}>{items === projects ? 'Build' : items === evolution ? 'Evolve' : 'Buy'}</button>}
+    return <Product key={id} item={id} icon={item.icon} name={item.name} s={s} e={e} cost={!done && item.cost} detail={effect.join(' · ')}
+      extra={!done && <Fragment>
+        {locked && <button class="locked" onClick={() => go(items === evolution ? 'Evolution' : 'Research', item.requires)}>
+          <LockKeyhole size={12}/>Requires {items[item.requires].name} →
+        </button>}
+        {requirements[id]?.map(goal => <button class={goal.count(s) >= goal.target ? 'done' : 'locked'} key={goal.label} onClick={() => go(goal.page, goal.project && s.tech[goal.project] ? `stage-${goal.project}` : goal.project || goal.item)}>
+          {goal.label} {Math.min(goal.count(s), goal.target)}/{goal.target} · {goal.page} →
+        </button>)}
+      </Fragment>}>
+      {done ? <span class="done"><Check/>Done</span> : <button class="action buy" title={list(item.cost)} disabled={locked || !!missingRequirement(s, id) || !affordable(s,item.cost)} onClick={() => act(() => learn(s,id))}>{items === projects ? 'Build' : items === evolution ? 'Evolve' : 'Buy'}</button>}
     </Product>
-  })}
-  {items === evolution && <div class="note"><button class="action" onClick={() => open('Prestige')}>Prestige · +{prestigeGain(s)}</button></div>}
+  }
+  if (items === upgrades) {
+    const complete = []
+    const groups = researchByEra.map(({ name, phase, ids }) => {
+      if (phase > s.phase) return null
+      const pending = []
+      for (const id of ids) (s.tech[id] ? complete : pending).push(id)
+      if (!pending.length) return null
+      return <Fragment key={name}>
+        <h3 class="section-title">{name} <small>{ids.length - pending.length} / {ids.length}</small></h3>
+        {pending.map(row)}
+      </Fragment>
+    })
+    return <Fragment>{groups}
+      {complete.length > 0 && <details class="completed"><summary class="section-title">Completed · {complete.length}</summary>{complete.map(row)}</details>}
+    </Fragment>
+  }
+  return <Fragment>
+    {Object.keys(items).filter(id => items[id].phase <= s.phase).map(row)}
+    {items === evolution && <div class="note"><button class="action" onClick={() => open('Prestige')}>Prestige · +{prestigeGain(s)}</button></div>}
   </Fragment>
 }
 function Careers({ s, e, act }) {
@@ -163,19 +247,24 @@ function Trade({ s, e, act }) {
 }
 function Expeditions({ s, e, act }) {
   return <Fragment>
-    {Object.entries(missions).map(([id,m]) => <Product key={id} icon="ship" name={m.name} s={s} detail={`−${m.ships} ${m.ships === 1 ? 'ship' : 'ships'} · ${m.crew} crew · ${m.duration/60} min`}
-      extra={<Fragment>+{fmt(m.minerals)} exotics · +{m.dna} DNA (20% ×5)
-        {m.minerals + s.stock.minerals > e.cap.minerals && <span class="locked">Orbital Hangar needed for full haul</span>}</Fragment>}>
+    {Object.entries(missions).map(([id,m]) => <Product key={id} icon="ship" name={m.name} s={s} detail={`−${m.ships} ${m.ships === 1 ? 'ship' : 'ships'} · ${m.crew} crew · ${clock(flightTime(s,m))}`}
+      extra={<Fragment>+{fmt(expeditionMinerals(s,m))} exotics · +{expeditionDNA(s,m)} DNA (20% ×5)
+        {expeditionMinerals(s,m) + s.stock.minerals > e.cap.minerals && <span class="locked">Orbital Hangar needed for full haul</span>}</Fragment>}>
       <button class="action" disabled={!!s.away[id] || idle(s) < m.crew || s.stock.ship < m.ships} onClick={() => act(() => depart(s,id))}>{s.away[id] ? clock(Math.ceil(s.away[id] - s.time)) : 'Launch'}</button>
     </Product>)}
   </Fragment>
 }
-function Colonies({ s, e, f, act }) {
+function Colonies({ s, e, f, act, go }) {
   const cost = growthCost(s), size = s.tech.growth ? 5 : 1
   const count = totalWorlds(s)
-  return <Fragment><p class="note">{count} {count === 1 ? 'colony' : 'colonies'} · {e.land} land free · {fmt(s.population)} / {fmt(e.housing)} population</p>
+  const max = maxFlat(s, cost, Math.floor((e.housing - s.population) / size))
+  return <Fragment><div class="note controls">{count} {count === 1 ? 'colony' : 'colonies'} · {e.land} land free · {fmt(s.population)} / {fmt(e.housing)} population
+    <button class="text" onClick={() => go('Atlas')}>Specialize planets & ship goods →</button></div>
     <Product icon="worker" name={`Population +${size}`} s={s} e={e} cost={cost}
-      extra={s.population + size > e.housing && <span class="locked">Needs Habitat</span>}><button class="action buy" disabled={!affordable(s,cost) || s.population + size > e.housing} onClick={() => act(() => recruit(s,e,1,true))}>Grow</button></Product>
+      extra={s.population + size > e.housing && <button class="locked" onClick={() => go('Buildings','habitat')}>Build a Habitat →</button>}>
+      <button class="action" disabled={!max} onClick={() => act(() => recruit(s,e,1,true))}>Grow</button>
+      <button class="action" disabled={!max} onClick={() => act(() => recruit(s,e,max,true))}>Max (+{fmt(max * size)})</button>
+    </Product>
     {Object.entries(worlds).map(([id,w]) => <Product key={id} icon={w.icon} name={w.name} owned={s.worlds[id]} s={s} e={e} detail={`+${w.land * (1 + s.tech.radiation)} land · ${gains(e,f,w.output)}`} cost={worldCost}>
       <button class="action buy" disabled={!affordable(s,worldCost)} onClick={() => act(() => settle(s,id))}>Settle</button>
     </Product>)}
@@ -191,89 +280,43 @@ function projectReady(s) {
   for (const id in s.civilization.building) if (remaining(s, id) === 0) return true
   return false
 }
-const sections = [
-  { name: 'Build', icon: Hammer, tabs: [
-    { name: 'Rockets', view: Market, extra: { group: 'rockets' } },
-    { name: 'Buildings', view: Market, extra: { group: 'buildings' } },
-    { name: 'Workshop', view: Market, extra: { group: 'workshop' } },
-  ] },
-  { name: 'Research', icon: FlaskConical, tabs: [
-    { name: 'Upgrades', view: Research, extra: { items: upgrades } },
-    { name: 'Projects', view: Projects, phase: 1, ready: projectReady },
-    { name: 'Evolution', view: Evolution, phase: 3 },
-  ] },
-  { name: 'Manage', icon: BriefcaseBusiness, tabs: [
-    { name: 'Jobs', view: Careers },
-    { name: 'Trade', view: Trade, ready: s => s.trade >= 0 },
-    { name: 'Missions', view: Missions, ready: dispatchReady },
-    { name: 'Automation', view: Automation },
-  ] },
-  { name: 'Space', icon: Orbit, phase: 2, tabs: [
-    { name: 'Expeditions', view: Expeditions },
-    { name: 'Atlas', view: Atlas },
-    { name: 'Colonies', view: Colonies, phase: 3 },
-  ] },
+const pages = [
+  { group: 'Program', name: 'Rockets', icon: Rocket, view: Market, extra: { group: 'rockets' } },
+  { name: 'Buildings', icon: Building2, view: Market, extra: { group: 'buildings' } },
+  { name: 'Research', icon: FlaskConical, view: Research, extra: { items: upgrades } },
+  { name: 'Workshop', icon: Hammer, view: Market, extra: { group: 'workshop' } },
+  { name: 'Projects', icon: Factory, view: Projects, phase: 1, ready: projectReady },
+  { name: 'Evolution', icon: Dna, view: Evolution, phase: 3 },
+  { group: 'Operations', name: 'Workforce', icon: Users, view: Workers, ready: s => idle(s) > 0 },
+  { name: 'Career', icon: BriefcaseBusiness, view: Careers },
+  { name: 'Missions', icon: ListChecks, view: Missions, ready: dispatchReady },
+  { name: 'Achievements', icon: Trophy, view: Achievements },
+  { name: 'Trade', icon: ArrowLeftRight, view: Trade, ready: s => s.trade >= 0 },
+  { name: 'Automation', icon: Settings2, view: Automation, ready: s => s.automation.enabled },
+  { group: 'Space', name: 'Expeditions', icon: Satellite, view: Expeditions, phase: 2 },
+  { name: 'Atlas', icon: Orbit, view: Atlas, phase: 2 },
+  { name: 'Colonies', icon: Globe, view: Colonies, phase: 3 },
+  { name: 'Frontier', icon: Sparkles, view: Frontier, phase: 3, ready: s => frontierRemaining(s) === 0 },
 ]
+export function Navigation({ s, page, go }) {
+  return <nav class={s.phase >= 2 ? 'space' : ''} aria-label="Game">{pages.map(({ name, group, icon: Icon, phase = 0, ready }) => phase <= s.phase &&
+    <Fragment key={name}>
+      {group && <h3>{group}</h3>}
+      <button class={group && 'group-start'} aria-pressed={page === name} onClick={() => go(name)}>
+        <Icon/>{name}{name === 'Missions' && s.dispatch.pending ? <small class="event-flag">Event</small> : ready?.(s) && <i/>}
+      </button>
+    </Fragment>
+  )}</nav>
+}
 export function Shop(props) {
-  const { s } = props
-  const [{ section, tab }, select] = useState({ section: sections[0], tab: sections[0].tabs[0] })
+  const { page } = props
   const [qty, set] = useState(1)
-  const { view: View, extra } = tab
-  const shop = useRef(null)
-  const lastTab = useRef({})
-  const offsets = useRef({})
-  const pending = useRef(null)
-
-  function changeTab(group, next = lastTab.current[group.name] || group.tabs[0]) {
-    if (tab === next) return
-    const column = shop.current.parentElement
-    // On narrow screens the columns collapse into the document scrollport.
-    const desktop = column.clientHeight > 0
-    const scroller = desktop ? column : document.scrollingElement
-    const panel = shop.current.firstElementChild
-    const top = panel.getBoundingClientRect().top - (desktop ? column.getBoundingClientRect().top : 0)
-    const pinAt = Math.ceil(scroller.scrollTop + top + panel.clientTop)
-    const pinned = scroller.scrollTop >= pinAt
-    lastTab.current[group.name] = next
-    offsets.current[tab.name] = Math.max(0, scroller.scrollTop - pinAt)
-    pending.current = {
-      scroller,
-      position: pinned ? pinAt + (offsets.current[next.name] || 0) : scroller.scrollTop,
-    }
-    // Reserve enough space for the tab bar, including the panel's top border.
-    const gap = pinned ? top + scroller.scrollTop - pinAt : top
-    shop.current.style.setProperty('--bar-y', `${gap}px`)
-    select({ section: group, tab: next })
-    set(1)
-  }
-
-  useLayoutEffect(() => {
-    if (!pending.current) return
-    const { scroller, position } = pending.current
-    scroller.scrollTop = position
-    pending.current = null
-  }, [tab])
-
-  return <div class="shop" ref={shop}><section class="panel">
-    <nav aria-label="Game">
-      <div class="sections" role="group" aria-label="Sections">
-        {sections.map(group => {
-          if (group.phase > s.phase) return null
-          const Icon = group.icon
-          const ready = group !== section && group.tabs.some(t => (t.phase ?? 0) <= s.phase && t.ready?.(s))
-          return <button key={group.name} aria-pressed={section === group} onClick={() => changeTab(group)}>
-            <Icon/>{group.name}{ready && <i/>}
-          </button>
-        })}
-      </div>
-      <div class="tabs" role="group" aria-label={section.name}>
-        {section.tabs.map(t => (t.phase ?? 0) <= s.phase &&
-          <button key={t.name} aria-pressed={tab === t} onClick={() => changeTab(section, t)}>
-            {t.name}{(t.ready?.(s) || (t.view === Automation && s.automation.enabled)) && <i/>}
-          </button>)}
-        {View === Market && <Quantities value={qty} set={set} workshop={extra.group === 'workshop'}/>}
-      </div>
-    </nav>
-    <View key={tab.name} {...props} {...extra} qty={qty}/>
-  </section></div>
+  const { view: View, extra, icon: Icon } = pages.find(p => p.name === page)
+  return <section class="panel shop">
+    <div class="heading"><h2><Icon/>{page}</h2>
+      {View === Market && <Quantities value={qty} set={set} workshop={extra.group === 'workshop'}/>}
+      <button class="return-nav" aria-label="Back to navigation" onClick={() => document.querySelector('nav').scrollIntoView()}><ArrowUpToLine/></button>
+    </div>
+    <View {...props} {...extra} qty={qty}/>
+  </section>
 }

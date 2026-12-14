@@ -1,14 +1,43 @@
+.atlas { container-type: inline-size; }
+.atlas .action { min-height: 44px; }
 .atlas-picker {
-  padding: 10px 20px;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));
+  gap: 5px;
+  max-height: 101px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}
+.atlas-picker .action, .atlas-planets .action {
+  padding: 5px;
+  line-height: 1.35;
+  gap: 1px;
+  flex-direction: column;
+}
+.atlas-picker .action:focus-visible { outline-offset: -2px; }
+.atlas-picker .action span, .atlas-planets .action span { font-size: 12px; font-weight: 400; }
+.atlas :is(.atlas-picker, .atlas-planets, .atlas-roles, .atlas-share) .action[aria-pressed=false]:not(:hover) {
+  background: #0c1118;
+  border-color: var(--edge);
   color: var(--soft);
 }
-.atlas-picker .good, .atlas-site strong { margin-left: auto; }
+.atlas .action[aria-pressed=true] { background: #123335; border-color: var(--mint); color: var(--mint); }
+.atlas-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38%;
+  gap: 10px;
+  padding: 0 20px 14px;
+}
+.atlas-planets { display: grid; grid-auto-rows: 1fr; gap: 5px; }
+.atlas-planets .action { flex-direction: row; justify-content: space-between; padding-inline: 10px; }
 .atlas-map {
   position: relative;
   isolation: isolate;
-  height: clamp(176px, 23vw, 230px);
+  min-height: 218px;
+  overflow: hidden;
+  border-radius: 4px;
   background:
     radial-gradient(ellipse at 30% 130%, #15345788, transparent 72%),
     radial-gradient(ellipse at 75% -25%, #362b5577, transparent 62%), #080e17;
@@ -48,20 +77,35 @@
 .atlas-body[aria-pressed=true] .atlas-globe, .atlas-body:hover .atlas-globe { outline: 1px solid var(--gold); outline-offset: 4px; }
 .atlas-body span:last-child { position: absolute; top: 40px; text-shadow: 1px 1px 3px #080e17; white-space: nowrap; }
 .atlas-body span[data-above=true] { top: auto; bottom: 40px; }
-.atlas-site { font-size: 12px; color: var(--soft); }
+.atlas-site { color: var(--soft); }
 .atlas-site h3 { color: var(--ink); }
 .atlas-site .controls h3 { margin: 0; }
-.atlas-deposits { display: flex; gap: 6%; margin: 14px 0; text-transform: capitalize; }
+.atlas-deposits { display: flex; gap: 5%; margin: 12px 0; font-size: 12px; text-transform: capitalize; }
 .atlas-deposits > div { flex: 1; }
 .atlas-deposits b { float: right; color: var(--ink); }
 .atlas-deposits div div { height: 3px; margin-top: 5px; background: var(--edge); }
 .atlas-deposits i { display: block; height: 100%; background: #eb9d75; }
 .atlas-deposits div:nth-child(2) i { background: #76c9ff; }
 .atlas-deposits div:nth-child(3) i { background: #bcabec; }
-.atlas-shipping select { min-width: 0; max-width: 100%; }
-.atlas-preview { flex-basis: 100%; font-size: 13px; }
-@media (max-width: 600px) {
-  .atlas-picker { padding-inline: 14px; }
-  .atlas-site strong { margin-left: 0; }
-  .atlas-shipping select:first-child, .atlas-shipping select:nth-child(3) { flex-basis: calc(100% - 32px); }
+.atlas-roles .action { flex: 1; }
+.atlas-site .atlas-roles + .detail { margin-top: 8px; }
+.atlas-ports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.atlas-label { margin: 5px 0; color: var(--soft); }
+.atlas-label b { color: var(--ink); }
+.atlas-ports .atlas-picker { max-height: 154px; }
+.atlas-share, .atlas-preview { margin-top: 12px; }
+.atlas-preview { justify-content: space-between; }
+@media (max-width: 1160px) {
+  .atlas-overview { padding-inline: 14px; }
+}
+@container (max-width: 610px) {
+  .atlas-planets .action { flex-direction: column; justify-content: center; padding-inline: 3px; }
+}
+@container (max-width: 490px) {
+  .atlas-overview { grid-template-columns: 1fr; }
+  .atlas-map { min-height: 176px; }
+  .atlas-planets, .atlas-roles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .atlas-roles .action, .atlas-share .action { padding-inline: 6px; }
+  .atlas-share .action, .atlas-preview .action { flex: 1; }
+  .atlas-preview span { flex-basis: 100%; }
 }

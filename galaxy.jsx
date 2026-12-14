@@ -1,6 +1,6 @@
 /** @jsx h */
 import { h, Fragment } from 'preact'
-import { useMemo, useState } from 'preact/hooks'
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { resources } from './catalog.js'
 import { affordable } from './model.js'
 import { Product, fmt, list, gains } from './ui.jsx'
@@ -12,6 +12,20 @@ const colors = { Iron: '#f08e62', Silicate: '#c9b79f', Ice: '#83d3ff', Carbon: '
 const lights = { 'Red dwarf': '#ff8054', 'Amber dwarf': '#ffb74f', 'Yellow dwarf': '#ffe695', 'White star': '#9fcaff' }
 const factors = {
   mining: 'Ore', agriculture: 'Water & habitability', research: 'Crystals & hostile conditions', manufacturing: 'Ore, crystals & low gravity',
+}
+
+// Reveal a newly surveyed system or edited route without moving the whole workspace.
+function Picker({ label, value, children }) {
+  const list = useRef(null)
+  useLayoutEffect(() => {
+    const box = list.current
+    if (box.scrollHeight <= box.clientHeight) return
+    const button = box.querySelector('[aria-pressed=true]')
+    const top = button.offsetTop, bottom = top + button.offsetHeight
+    if (top < box.scrollTop) box.scrollTop = top
+    else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight
+  }, [value])
+  return <div class="atlas-picker" role="group" aria-label={label} ref={list}>{children}</div>
 }
 
 function SystemMap({ star, g, selected, select }) {
@@ -47,7 +61,8 @@ function SystemMap({ star, g, selected, select }) {
 
 function Colony({ s, e, f, act, site }) {
   const g = s.galaxy, current = g.colonies[site.id]
-  const [role, choose] = useState(current || 'mining')
+  const [roles, choose] = useState({})
+  const role = roles[site.id] ?? current ?? 'mining'
   const active = current === role
   const cost = current ? refitCost : site.cost
   const { cargo, product, preferred } = specialties[role]
@@ -66,22 +81,24 @@ function Colony({ s, e, f, act, site }) {
   }
   return <Fragment>
     <div class="choice atlas-site">
-      <div class="controls"><h3>{site.name}</h3><span>{site.crust} crust · {site.air} · {site.gravity} g</span>
-        <strong class="good">{site.habitability}% habitable</strong></div>
+      <div class="controls"><h3>{site.name}</h3>
+        {current ? <strong class="good">Settled · {specialties[current].name}</strong> : 'Unsettled'}
+      </div>
+      <div class="detail">{site.crust} crust · {site.air} · {site.gravity} g · {site.habitability}% habitable</div>
       <div class="atlas-deposits">
         {['ore', 'water', 'crystals'].map(k => <div key={k}>{k} <b>{site[k]}%</b>
           <div><i style={{ width: `${site[k] / 1.55}%` }}/></div></div>)}
       </div>
-      <div class="controls">
-        <select aria-label="Specialization" value={role} onChange={ev => choose(ev.currentTarget.value)}>
-          {Object.entries(specialties).map(([id, item]) => <option key={id} value={id}>{item.name}{id === current ? ' · settled' : ''}</option>)}
-        </select>
-        <span>Yield: {factors[role]}</span>
+      <div class="controls atlas-roles" role="group" aria-label="Specialization">
+        {Object.entries(specialties).map(([id, item]) =>
+          <button key={id} class="action" aria-pressed={id === role} onClick={() => choose({ ...roles, [site.id]: id })}>{item.name}</button>)}
       </div>
+      <div class="detail">Yield: {factors[role]} · {resources[preferred][0]} imports → ×2 {resources[product][0]}</div>
     </div>
-    <Product s={s} e={e} icon={cargo} cost={!active && cost} name={`${site.land * (1 + s.tech.radiation)} land · ${active ? 'Net production' : 'Local production'}`}
+    <Product s={s} e={e} icon={cargo} cost={!active && cost}
+      name={`${active ? 'Net production' : current ? 'Refit to ' + specialties[role].name : specialties[role].name} · ${site.land * (1 + s.tech.radiation)} land`}
       detail={gains(e, f, output)} extra={<Fragment>
-        <div class="detail">{resources[preferred][0]} imports → ×2 {resources[product][0]}</div>
+        {current && !active && <div class="detail">Local production before shipping</div>}
         {active && (imports > 0 || g.routes[site.id]) && <div class="detail">{imports} inbound · {g.routes[site.id]?.share || 0}% exported</div>}
         {current && !active && g.routes[site.id] && <span class="locked">New export: {resources[cargo][0]}</span>}
         {s.phase < 3 && <span class="locked">Requires Extrasolar Settlement</span>}
@@ -97,49 +114,65 @@ function Flow({ g, from, to, share }) {
   return <span>−{fmt(sent, 2)} {resources[cargo][0]}/s → <span class="good">+{fmt(made, 3)} {resources[product][0]}/s{bonus === 2 && ' (×2)'}</span></span>
 }
 
-function Destination({ s, act, from, ids }) {
-  const g = s.galaxy, old = g.routes[from]
-  const [to, target] = useState(old?.to ?? ids.find(id => id !== from))
-  const [share, allocate] = useState(old?.share ?? 50)
-  const cargo = specialties[g.colonies[from]].cargo
-  return <Fragment>
-    <span>→</span>
-    <select aria-label="Route destination" value={to} onChange={ev => target(+ev.currentTarget.value)}>
+function Ports({ g, ids, value, choose, from }) {
+  const destination = from != null
+  const cargo = destination && specialties[g.colonies[from]].cargo
+  return <div>
+    <div class="atlas-label">{destination ? 'To' : 'From'} <b>{planet(g, value).name}</b></div>
+    <Picker label={destination ? 'Route destination' : 'Route origin'} value={value}>
       {ids.map(id => {
         if (id === from) return null
         const role = specialties[g.colonies[id]]
-        return <option key={id} value={id}>{planet(g, id).name} · {role.name}{role.preferred === cargo && ' ×2'}</option>
+        return <button key={id} class="action" aria-pressed={id === value} onClick={() => choose(id)}>
+          <b>{planet(g, id).name}</b>
+          <span>{role.name}{role.preferred === cargo && <strong class="good"> ×2</strong>}</span>
+        </button>
       })}
-    </select>
-    <select aria-label="Export share" value={share} onChange={ev => allocate(+ev.currentTarget.value)}>
-      {shares.map(n => <option key={n} value={n}>{n}%</option>)}
-    </select>
-    <button class="action" disabled={old?.to === to && old.share === share} onClick={() => act(() => setRoute(s, from, to, share))}>
-      {old ? 'Update route' : 'Start route'}
-    </button>
-    <div class="atlas-preview"><Flow g={g} from={from} to={to} share={share}/></div>
-  </Fragment>
+    </Picker>
+  </div>
 }
 
-function Shipping({ s, e, act, selected }) {
-  const g = s.galaxy, ids = Object.keys(g.colonies).map(Number)
+function Shipping({ s, e, act, ids, selected }) {
+  const g = s.galaxy
+  const editor = useRef(null)
   const [from, origin] = useState(selected ?? ids[0])
-  if (ids.length < 2) return <p class="note">Shipping · {ids.length}/2 planets settled</p>
+  const [drafts, setDrafts] = useState({})
   const old = g.routes[from]
+  const route = drafts[from] ?? old
+  const to = route?.to ?? ids.find(id => id !== from)
+  const share = route?.share ?? 50
+  const unchanged = old?.to === to && old.share === share
+  function draft(to, share) {
+    setDrafts({ ...drafts, [from]: { to, share } })
+  }
+  function edit(id) {
+    origin(id)
+    setDrafts({ ...drafts, [id]: g.routes[id] })
+    editor.current.scrollIntoView({ block: 'nearest' })
+  }
   return <Fragment>
-    <div class="choice atlas-shipping">
+    <div class="choice atlas-shipping" ref={editor}>
       <h3>Automatic shipping</h3>
-      <div class="controls">
-        <select aria-label="Route origin" value={from} onChange={ev => origin(+ev.currentTarget.value)}>
-          {ids.map(id => <option key={id} value={id}>{planet(g, id).name} · {specialties[g.colonies[id]].name}</option>)}
-        </select>
-        <Destination key={`${from}:${old?.to}:${old?.share}`} s={s} act={act} from={from} ids={ids}/>
+      <p>One export per colony. ×2 routes match the receiver’s preferred cargo and double its import yield.</p>
+      <div class="atlas-ports">
+        <Ports g={g} ids={ids} value={from} choose={origin}/>
+        <Ports g={g} ids={ids} value={to} choose={id => draft(id, share)} from={from}/>
+      </div>
+      <div class="controls atlas-share" role="group" aria-label="Export share">
+        Export share
+        {shares.map(n => <button class="action" key={n} aria-pressed={n === share} onClick={() => draft(to, n)}>{n}%</button>)}
+      </div>
+      <div class="controls atlas-preview">
+        <Flow g={g} from={from} to={to} share={share}/>
+        <button class="action" disabled={unchanged} onClick={() => act(() => setRoute(s, from, to, share))}>
+          {unchanged ? 'Route active' : old ? 'Update route' : 'Start route'}
+        </button>
       </div>
     </div>
     {Object.entries(g.routes).map(([id, lane]) => <Product key={id} s={s} e={e} icon={specialties[g.colonies[id]].cargo}
       name={`${planet(g, +id).name} → ${planet(g, lane.to).name} · ${lane.share}%`}
       detail={<Flow g={g} from={+id} {...lane}/>}>
-      <button class="action" disabled={from === +id} onClick={() => origin(+id)}>Edit</button>
+      <button class="action" onClick={() => edit(+id)}>Edit</button>
       <button class="action" onClick={() => act(() => removeRoute(s, +id))}>Remove</button>
     </Product>)}
   </Fragment>
@@ -148,34 +181,49 @@ function Shipping({ s, e, act, selected }) {
 export function Atlas(props) {
   const { s, e, act } = props, g = s.galaxy
   const [index, change] = useState(Math.max(0, g.surveyed - 1))
-  const [orbit, select] = useState(0)
+  const [orbits, setOrbits] = useState({})
+  const orbit = orbits[index] ?? 0
   const star = system(g, index), site = star?.planets[orbit]
   const cost = surveyCost(g), complete = g.surveyed === systemLimit
-  function show(i) {
-    change(i)
-    select(0)
+  const ids = s.phase >= 3 && Object.keys(g.colonies).map(Number)
+  function select(i) {
+    setOrbits({ ...orbits, [index]: i })
   }
-  return <Fragment>
+  return <div class="atlas">
     <Product s={s} e={e} icon="telescope" name={`Deep survey · ${g.surveyed}/${systemLimit}`} cost={!complete && cost}
-      detail={complete && 'All systems charted'}>
-      {!complete && <button class="action buy" title={list(cost)} disabled={!affordable(s, cost)}
-        onClick={() => { if (act(() => survey(s))) show(g.surveyed - 1) }}>Survey</button>}
+      detail={complete ? 'All systems charted' : 'Chart one star system'}>
+      {!complete && <button class="action buy" title={list(cost)} disabled={s.phase < 2 || !affordable(s, cost)}
+        onClick={() => { if (act(() => survey(s))) change(g.surveyed - 1) }}>Survey</button>}
     </Product>
     {star && <Fragment>
-      <div class="controls atlas-picker">
-        <select aria-label="Star system" value={index} onChange={ev => show(+ev.currentTarget.value)}>
+      <div class="choice atlas-systems">
+        <h3>{star.name} · {star.star}</h3>
+        <Picker label="Star system" value={index}>
           {Array.from({ length: g.surveyed }, (_, i) => {
             const entry = system(g, i)
-            const count = entry.planets.filter(p => g.colonies[p.id]).length
-            return <option key={i} value={i}>{entry.name} · {count}/{entry.planets.length} settled</option>
+            let count = 0
+            for (const p of entry.planets) if (g.colonies[p.id]) count++
+            return <button key={i} class="action" aria-pressed={index === i} onClick={() => change(i)}>
+              {entry.name} <span class={count === entry.planets.length ? 'good' : ''}>{count}/{entry.planets.length} settled</span>
+            </button>
           })}
-        </select>
-        <span>{star.star}</span>
-        <span class="good">• Settled</span>
+        </Picker>
       </div>
-      <SystemMap star={star} g={g} selected={orbit} select={select}/>
-      <Colony key={`${site.id}:${g.colonies[site.id]}`} {...props} site={site}/>
-      {s.phase >= 3 && <Shipping key={g.colonies[site.id] ? site.id : 'unsettled'} {...props} selected={g.colonies[site.id] ? site.id : null}/>}
+      <div class="atlas-overview">
+        <SystemMap star={star} g={g} selected={orbit} select={select}/>
+        <div class="atlas-planets" role="group" aria-label="Planets">
+          {star.planets.map((p, i) => {
+            const role = specialties[g.colonies[p.id]]
+            return <button key={p.id} class="action" aria-pressed={orbit === i} onClick={() => select(i)}>
+              <b>{p.orbit} · {p.crust} · {p.habitability}%</b>
+              <span class={role ? 'good' : ''}>{role?.name ?? 'Unsettled'}</span>
+            </button>
+          })}
+        </div>
+      </div>
+      <Colony {...props} site={site}/>
+      {ids && (ids.length < 2 ? <p class="note">Shipping · {ids.length}/2 planets settled</p> :
+        <Shipping {...props} ids={ids} selected={g.colonies[site.id] ? site.id : null}/>)}
     </Fragment>}
-  </Fragment>
+  </div>
 }

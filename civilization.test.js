@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { day, economy, newGame } from './game.js'
+import { day, economy, newGame, learn, automate, advance } from './game.js'
 import { decode, encode } from './save.js'
-import { newCivilization, loadCivilization, paths, structures, choosePath, chooseBranch, startStage, remaining, commissionStage, civilizationPrestige } from './civilization.js'
+import { newCivilization, loadCivilization, paths, structures, choosePath, chooseBranch, startStage, remaining, commissionStage, civilizationPrestige, toggleQueue } from './civilization.js'
 
 function colony() {
   const s = newGame()
@@ -58,6 +58,72 @@ test('a build started at time zero finishes offline but only pays out after comm
   assert.equal(commissionStage(state, 'elevator'), false)
 })
 
+test('manual and automated swarm builds need matching routes; freight time locks at groundbreaking', () => {
+  const s = colony()
+  s.galaxy.surveyed = 1
+  s.galaxy.colonies = { 0: 'mining', 1: 'agriculture', 2: 'research' }
+  s.galaxy.routes = { 0: { to: 1, share: 50 }, 1: { to: 0, share: 25 } }
+  s.buildings.hangar = 100
+  Object.assign(s.stock, { minerals: 1e8, ship: 500, dna: 5e7 })
+  s.automation.orders.push({ group: 'tech', id: 'swarm', target: 1 })
+  assert.equal(learn(s, 'swarm'), false)
+  automate(s, economy(s))
+  assert.equal(s.stock.ship, 500)
+  s.galaxy.routes[1].to = 2
+  automate(s, economy(s))
+  assert.equal(s.tech.swarm, 1)
+  const stage = structures.sphere.stages[0]
+  Object.assign(s.stock, stage.cost)
+  assert.ok(startStage(s, 'sphere'))
+  s.galaxy.routes = {}
+  const { state } = decode(encode(s, 0), stage.duration * 800)
+  assert.ok(commissionStage(state, 'sphere'))
+})
+
+test('old saves keep their promised construction deadlines', () => {
+  const s = colony()
+  s.tech.elevator = 1
+  s.civilization.building.elevator = 0
+  const restored = decode(encode(s, 0), 29000).state
+  assert.equal(remaining(restored, 'elevator'), 1)
+  assert.ok(commissionStage(decode(encode(restored, 29000), 30000).state, 'elevator'))
+})
+
+test('an existing discounted build retains its deadline and never opts into automatic spending', () => {
+  const s = colony()
+  s.tech.elevator = 1
+  s.civilization.building.elevator = { start: 0, duration: 240 }
+  delete s.civilization.queue
+  const restored = decode(encode(s, 0), 239000).state
+  assert.equal(remaining(restored, 'elevator'), 1)
+  advance(restored, day)
+  assert.equal(restored.civilization.stages.elevator, 0)
+  assert.ok(commissionStage(restored, 'elevator'))
+})
+
+test('a queue can commission multiple stages offline, honor reserves, then stop spending when unchecked', () => {
+  const s = colony()
+  assert.equal(toggleQueue(s, 'engine'), false)
+  s.tech.elevator = 1
+  s.buildings.tanks = 25
+  Object.assign(s.stock, { metal: 1e6, fuel: 8e5, data: 5e8, dolans: 5e9 })
+  s.automation.reserve.dolans = 1
+  assert.ok(toggleQueue(s, 'elevator'))
+  const restored = decode(encode(s, 0), 5 * 3600000).state
+  assert.equal(restored.civilization.stages.elevator, 2)
+  assert.equal(restored.stock.dolans, 5e9)
+  assert.ok(restored.stock.data > 0)
+  assert.ok(toggleQueue(restored, 'elevator'))
+  restored.automation.reserve = {}
+  advance(restored, day)
+  assert.equal(remaining(restored, 'elevator'), null)
+  assert.ok(toggleQueue(restored, 'elevator'))
+  advance(restored, day)
+  assert.equal(restored.civilization.stages.elevator, 3)
+  assert.equal(restored.stock.dolans, 0)
+  assert.deepEqual(restored.civilization.queue, {})
+})
+
 test('all stages fit attainable depots and a day of mature production without any specialization', () => {
   const s = colony()
   Object.assign(s.tech, { elevator: 1, ring: 1, swarm: 1, beyond: 1, automation: 1, subsidies: 1, modular: 1, comms: 1, compression: 1, hive: 1, sequencing: 1, cultures: 1 })
@@ -92,6 +158,8 @@ test('save loading rejects forged path ownership, stage dependencies and constru
   reject({ path: 'machine', paths: { machine: { active: 'quantum', learned: ['replication'] } } })
   reject({ path: 'machine', paths: { machine: { active: 'mutation', learned: ['mutation'] } } })
   reject({ building: { elevator: 0 } })
+  reject({ queue: { engine: true } })
+  reject({ queue: { ['__proto__']: true } })
   s.tech.elevator = 1
   const { stages } = newCivilization()
   reject({ stages: { ...stages, elevator: 0.5 } })

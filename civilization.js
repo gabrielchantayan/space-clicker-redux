@@ -1,5 +1,6 @@
 import { evolution, projects } from './catalog.js'
-import { add, counts, log, pay, requireValue } from './model.js'
+import { add, affordable, counts, log, pay, requireValue } from './model.js'
+import { matchedRoutes } from './requirements.js'
 
 function completedStages(s) {
   let total = 0
@@ -44,51 +45,61 @@ export const paths = {
   },
 }
 
+// Durations already promised to a player in a v1 save.
+const originalTimes = {
+  elevator: [30, 60, 120], ring: [60, 120, 300], sphere: [120, 300, 600],
+  engine: [300, 600, 900], universes: [600, 1200, 1800],
+}
+const previousTimes = {
+  elevator: [300, 900, 1800], ring: [900, 1800, 3600], sphere: [3600, 7200, 10800],
+  engine: [14400, 21600, 28800], universes: [28800, 43200, 57600],
+}
+const hour = 3600
 export const structures = {
   elevator: {
     name: 'Space Elevator', icon: 'rocket', phase: 1, foundation: 'elevator',
     stages: [
-      { name: 'Freight lifts', duration: 30, cost: { metal: 180000, fuel: 120000 }, output: { metal: 50, fuel: 50 } },
-      { name: 'Counterweight station', duration: 60, cost: { metal: 300000, data: 5e8 }, output: { data: 5000 } },
-      { name: 'Equatorial port', duration: 120, cost: { metal: 500000, fuel: 500000, dolans: 5e9 }, mult: { dolans: 5, data: 3 } },
+      { name: 'Freight lifts', duration: hour, cost: { metal: 180000, fuel: 120000 }, output: { metal: 50, fuel: 50 } },
+      { name: 'Counterweight station', duration: 3 * hour, cost: { metal: 300000, data: 5e8 }, output: { data: 5000 } },
+      { name: 'Equatorial port', duration: 6 * hour, cost: { metal: 500000, fuel: 500000, dolans: 5e9 }, mult: { dolans: 5, data: 3 } },
     ],
   },
   ring: {
     name: 'Orbital Ring', icon: 'colony', phase: 2, foundation: 'ring',
     stages: [
-      { name: 'Mass drivers', duration: 60, cost: { minerals: 2e6, ship: 150 }, output: { minerals: 100 } },
-      { name: 'Assembly docks', duration: 120, cost: { minerals: 5e6, metal: 5e5, data: 2e10 }, output: { ship: 0.1 }, mult: { ship: 3 } },
-      { name: 'Continuous habitat', duration: 300, cost: { minerals: 1e7, ship: 500, dna: 3000 }, output: { dna: 10 }, mult: { minerals: 4 } },
+      { name: 'Mass drivers', duration: 4 * hour, cost: { minerals: 2e6, ship: 150 }, output: { minerals: 100 } },
+      { name: 'Assembly docks', duration: 8 * hour, cost: { minerals: 5e6, metal: 5e5, data: 2e10 }, output: { ship: 0.1 }, mult: { ship: 3 } },
+      { name: 'Continuous habitat', duration: 12 * hour, cost: { minerals: 1e7, ship: 500, dna: 3000 }, output: { dna: 10 }, mult: { minerals: 4 } },
     ],
   },
   sphere: {
     name: 'Dyson Sphere', icon: 'satellite', phase: 3, foundation: 'swarm', prestige: 1,
     stages: [
-      { name: 'Mirror lattice', duration: 120, cost: { minerals: 1.5e8, ship: 5000, data: 1e15 }, output: { dna: 10000, data: 1e6 } },
-      { name: 'Solar collectors', duration: 300, cost: { minerals: 3e8, dna: 2e8, biomass: 1e7 }, mult: { ship: 10, minerals: 10 } },
-      { name: 'Closed shell', duration: 600, cost: { minerals: 5e8, ship: 20000, data: 2e17 }, mult: { data: 10, dna: 5 } },
+      { name: 'Mirror lattice', duration: 12 * hour, cost: { minerals: 1.5e8, ship: 5000, data: 1e15 }, output: { dna: 10000, data: 1e6 } },
+      { name: 'Solar collectors', duration: 18 * hour, cost: { minerals: 3e8, dna: 2e8, biomass: 1e7 }, mult: { ship: 10, minerals: 10 } },
+      { name: 'Closed shell', duration: 24 * hour, cost: { minerals: 5e8, ship: 20000, data: 2e17 }, mult: { data: 10, dna: 5 } },
     ],
   },
   engine: {
     name: 'Stellar Engine', icon: 'fuel', phase: 3, requires: ['elevator', 'ring', 'sphere'], prestige: 2,
     stages: [
-      { name: 'Starlifting array', duration: 300, cost: { minerals: 8e8, dna: 5e12 }, output: { ship: 10, biomass: 1e5 } },
-      { name: 'Magnetic nozzle', duration: 600, cost: { ship: 80000, data: 1e18, biomass: 5e7 }, mult: { data: 10, biomass: 10 } },
-      { name: 'Fusion drive', duration: 900, cost: { minerals: 1.2e9, dna: 5e13, data: 1e19 }, mult: { dna: 10, data: 10, ship: 10 } },
+      { name: 'Starlifting array', duration: 18 * hour, cost: { minerals: 8e8, dna: 5e12 }, output: { ship: 10, biomass: 1e5 } },
+      { name: 'Magnetic nozzle', duration: 24 * hour, cost: { ship: 80000, data: 1e18, biomass: 5e7 }, mult: { data: 10, biomass: 10 } },
+      { name: 'Fusion drive', duration: 30 * hour, cost: { minerals: 1.2e9, dna: 5e13, data: 1e19 }, mult: { dna: 10, data: 10, ship: 10 } },
     ],
   },
   universes: {
     name: 'Artificial Universes', icon: 'telescope', phase: 3, requires: ['engine'], prestige: 4,
     stages: [
-      { name: 'Vacuum chamber', duration: 600, cost: { minerals: 1.6e9, data: 1e20, dna: 5e14 }, output: { data: 5e7, dna: 5e5 } },
-      { name: 'Seed universe', duration: 1200, cost: { biomass: 2e8, data: 1e21, dna: 2e15 }, mult: { data: 20, dna: 20 } },
-      { name: 'Expanding multiverse', duration: 1800, cost: { ship: 2e5, data: 1e23, dna: 1e17 }, mult: { data: 100, minerals: 100, dna: 100, biomass: 100 } },
+      { name: 'Vacuum chamber', duration: 24 * hour, cost: { minerals: 1.6e9, data: 1e20, dna: 5e14 }, output: { data: 5e7, dna: 5e5 } },
+      { name: 'Seed universe', duration: 30 * hour, cost: { biomass: 2e8, data: 1e21, dna: 2e15 }, mult: { data: 20, dna: 20 } },
+      { name: 'Expanding multiverse', duration: 36 * hour, cost: { ship: 2e5, data: 1e23, dna: 1e17 }, mult: { data: 100, minerals: 100, dna: 100, biomass: 100 } },
     ],
   },
 }
 
 export function newCivilization() {
-  return { path: null, paths: {}, stages: counts(structures), building: {} }
+  return { path: null, paths: {}, stages: counts(structures), building: {}, queue: {} }
 }
 
 function known(catalog, id) {
@@ -133,12 +144,14 @@ export function prerequisite(s, id, c = s.civilization) {
   return null
 }
 
-// A stage is paid for once, then commissioned by the player. Elapsed game time
-// includes offline progress; commissioning is the instant its bonuses take effect.
+// Freight booked at groundbreaking stays on the manifest after a route is edited.
+export function buildDuration(s, stage) {
+  return stage.duration * (10 - Math.min(5, matchedRoutes(s))) / 10
+}
+
 export function remaining(s, id) {
-  const { stages, building } = s.civilization
-  if (building[id] == null) return null
-  return Math.max(0, building[id] + structures[id].stages[stages[id]].duration - s.time)
+  const build = s.civilization.building[id]
+  return build ? Math.max(0, build.start + build.duration - s.time) : null
 }
 
 export function startStage(s, id) {
@@ -146,7 +159,7 @@ export function startStage(s, id) {
   if (!known(structures, id) || s.phase < structures[id].phase || prerequisite(s, id) || c.building[id] != null) return false
   const stage = structures[id].stages[c.stages[id]]
   if (!stage || !pay(s, stage.cost)) return false
-  c.building[id] = s.time
+  c.building[id] = { start: s.time, duration: buildDuration(s, stage) }
   log(s, `Construction started: ${stage.name}.`)
   return true
 }
@@ -157,8 +170,32 @@ export function commissionStage(s, id) {
   const item = structures[id], stage = item.stages[c.stages[id]]
   delete c.building[id]
   c.stages[id]++
+  if (c.stages[id] === item.stages.length) delete c.queue[id]
   log(s, `${item.name}: ${stage.name} commissioned.`, 'gold')
   return true
+}
+
+export function toggleQueue(s, id) {
+  const c = s.civilization
+  if (!known(structures, id) || s.phase < structures[id].phase || prerequisite(s, id) || !structures[id].stages[c.stages[id]]) return false
+  if (c.queue[id]) delete c.queue[id]
+  else c.queue[id] = true
+  return true
+}
+
+// Commission before buying the next stage. Only commissioning changes production.
+export function runQueue(s) {
+  const c = s.civilization
+  let changed = false
+  for (const id in c.queue) {
+    if (c.building[id]) {
+      if (!commissionStage(s, id)) continue
+      changed = true
+    }
+    const stage = structures[id].stages[c.stages[id]]
+    if (stage && affordable(s, stage.cost, 1, s.automation.reserve)) startStage(s, id)
+  }
+  return changed
 }
 
 function applyEffect(passive, mult, item) {
@@ -202,6 +239,7 @@ export function loadCivilization(raw, s) {
   record(raw.paths, paths)
   record(raw.stages, structures)
   record(raw.building, structures)
+  if (raw.queue !== undefined) record(raw.queue, structures)
   for (const id of Object.keys(raw.paths)) {
     const entry = raw.paths[id], branches = paths[id].branches
     record(entry, { active: null, learned: null })
@@ -220,11 +258,23 @@ export function loadCivilization(raw, s) {
   }
   for (const id in structures) {
     if (Object.hasOwn(raw.building, id)) {
-      const start = raw.building[id]
-      requireValue(Number.isFinite(start) && start >= 0 && start <= s.time && c.stages[id] < structures[id].stages.length)
-      c.building[id] = start
+      const build = raw.building[id], n = c.stages[id]
+      const legacy = originalTimes[id][n]
+      const { start, duration } = typeof build === 'number' ? { start: build, duration: legacy } : build
+      const stage = structures[id].stages[n]
+      requireValue(stage && Number.isFinite(start) && start >= 0 && start <= s.time)
+      const valid = base => {
+        const tenths = duration * 10 / base
+        return Number.isInteger(duration) && Number.isInteger(tenths) && tenths >= 5 && tenths <= 10
+      }
+      requireValue(duration === legacy || valid(previousTimes[id][n]) || valid(stage.duration))
+      c.building[id] = { start, duration }
     }
-    if (c.stages[id] || c.building[id] != null) requireValue(s.phase >= structures[id].phase && !prerequisite(s, id, c))
+    if (raw.queue && Object.hasOwn(raw.queue, id)) {
+      requireValue(raw.queue[id] === true && c.stages[id] < structures[id].stages.length)
+      c.queue[id] = true
+    }
+    if (c.stages[id] || c.building[id] || c.queue[id]) requireValue(s.phase >= structures[id].phase && !prerequisite(s, id, c))
   }
   return c
 }

@@ -4,7 +4,8 @@ import { Check } from 'lucide-preact'
 import { resources } from './catalog.js'
 import { affordable } from './model.js'
 import { Product, clock, fmt, list } from './ui.jsx'
-import { paths, structures, choosePath, chooseBranch, prerequisite, remaining, startStage, commissionStage, civilizationPrestige } from './civilization.js'
+import { paths, structures, choosePath, chooseBranch, prerequisite, remaining, startStage, commissionStage, civilizationPrestige, buildDuration, toggleQueue } from './civilization.js'
+import { matchedRoutes } from './requirements.js'
 
 function effects(s, item) {
   const terms = []
@@ -50,21 +51,31 @@ function Structure({ s, e, act, id, item }) {
   const lock = prerequisite(s, id), left = remaining(s, id)
   const cost = stage && left === null && stage.cost
   const name = `${item.name} · ${n}/${item.stages.length}`
+  let buildTime = left ?? 0
+  for (let i = n + (left === null ? 0 : 1); i < item.stages.length; i++) buildTime += buildDuration(s, item.stages[i])
   const detail = stage ? `${stage.name} · ${effects(s, stage)}` : item.stages.map(step => effects(s, step)).join(' · ')
-  return <Product s={s} e={e} name={name} icon={item.icon} cost={cost} detail={detail} extra={<Fragment>
+  return <Product item={`stage-${id}`} s={s} e={e} name={name} icon={item.icon} cost={cost} detail={detail} extra={<Fragment>
     {lock && <span class="locked">Requires {lock}</span>}
+    {id === 'sphere' && <div class={stage ? 'detail' : 'detail good'}>{stage ? 'On completion' : 'Mass production'}: price growth drops to 1% per rocket or building and 0.6% per Workshop level.</div>}
     {stage && <details class="detail">
-      <summary>Stage plan{item.prestige ? ` · +${item.prestige} prestige on completion` : ''}</summary>
+      <summary>Stage plan · {clock(Math.ceil(buildTime))} build time{item.prestige ? ` · +${item.prestige} prestige` : ''}</summary>
       {item.stages.map((step, i) => <div key={i} class={i < n ? 'good' : 'detail'}>
-        {step.name} · {i < n ? 'Active' : clock(step.duration)} · {effects(s, step)}
+        {step.name} · {i < n ? 'Active' : clock(i === n && left !== null ? s.civilization.building[id].duration : buildDuration(s, step))} · {effects(s, step)}
         {i > n && <div>{list(step.cost)}</div>}
       </div>)}
     </details>}
+    {stage && !lock && <label class="detail controls">
+      <input type="checkbox" checked={!!s.civilization.queue[id]} aria-label={`Queue ${item.name}`}
+        onChange={() => act(() => toggleQueue(s, id), false)}/>Auto-build & commission remaining stages
+    </label>}
+    {s.civilization.queue[id] && cost && <div class="detail">
+      {affordable(s, cost, 1, s.automation.reserve) ? 'Starts next minute' : affordable(s, cost) ? 'Waiting on reserved stock' : 'Waiting for materials'}
+    </div>}
     {!stage && item.prestige && <div class="good">+{item.prestige} prestige</div>}
   </Fragment>}>
     {!stage ? <span class="done"><Check/>Complete</span> : left === null ?
       <button class="action buy" aria-label={`Build ${stage.name}`} title={list(cost)} disabled={!!lock || !affordable(s, cost)}
-        onClick={() => act(() => startStage(s, id))}>Build · {clock(stage.duration)}</button> :
+        onClick={() => act(() => startStage(s, id))}>Build · {clock(buildDuration(s, stage))}</button> :
       <button class="action buy" aria-label={`Commission ${stage.name}`} disabled={left > 0}
         onClick={() => act(() => commissionStage(s, id))}>{left ? clock(Math.ceil(left)) : 'Commission'}</button>}
   </Product>
@@ -75,6 +86,8 @@ export function Megastructures({ s, e, act }) {
   const gain = civilizationPrestige(s)
   return <Fragment>
     <h3 class="section-title">Megastructures{gain > 0 && ` · +${gain} prestige`}</h3>
+    <p class="note">Queued builds spend available stock, including offline. Automation reserves stay untouched. Uncheck to stop after the current build.</p>
+    {s.phase >= 3 && <p class="note">Freight discount: <b class="good">−{Math.min(5, matchedRoutes(s)) * 10}% build time</b> · Each ×2 Atlas route saves 10% on new stages, up to 50%.</p>}
     {Object.entries(structures).map(([id, item]) => s.phase >= item.phase &&
       <Structure key={id} s={s} e={e} act={act} id={id} item={item}/>)}
   </Fragment>

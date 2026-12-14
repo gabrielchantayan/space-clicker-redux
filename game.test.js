@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { advance, assign, buy, day, depart, economy, flow, gather, idle, learn, newGame, productionGain, productionUnits, promote, quote, recruit, recycle, resetRun, salvageLimit, settle, storageNeeded, trade } from './game.js'
+import { achievements, advance, assign, buy, day, depart, economy, flow, gather, idle, learn, newGame, productionGain, productionUnits, promote, quote, recruit, recycle, resetRun, salvageLimit, settle, storageNeeded, trade } from './game.js'
 import { decode, encode } from './save.js'
-import { buildings, offers, research, rockets } from './catalog.js'
+import { buildings, markets, offers, research, rockets } from './catalog.js'
+import { survey } from './galaxy.js'
+import { commissionStage, remaining, startStage, structures } from './civilization.js'
 
 function clicks(s, key, n) {
   const e = economy(s)
@@ -42,6 +44,68 @@ test('bulk purchase respects every input, milestone scaling, affordability and t
   assert.ok(buy(s, economy(s), 'rockets', 'bottle', Infinity))
   assert.equal(s.stock.bottles, 0)
   assert.equal(s.stock.scrap, 197)
+})
+
+test('new research in an older save unlocks production without bypassing click and salvage limits', () => {
+  const old = newGame()
+  delete old.tech.junkDealers
+  delete old.tech.magnet
+  delete old.buildings.scrapyard
+  Object.assign(old.stock, { dolans: 20000, xp: 500, copper: 20, circuits: 25, scrap: 50 })
+  const { state: s } = decode(encode(old, 0), 0)
+  assert.equal(learn(s, 'junkDealers'), false)
+  assert.equal(buy(s, economy(s), 'buildings', 'scrapyard', 1), false)
+  assert.ok(learn(s, 'magnet'))
+  assert.equal(gather(s, economy(s), 'scrap'), 2)
+  s.stock.bottles = 199
+  assert.equal(gather(s, economy(s), 'bottles'), 1)
+  assert.ok(learn(s, 'junkDealers'))
+  assert.ok(buy(s, economy(s), 'buildings', 'scrapyard', 1))
+  advance(s, 10)
+  assert.equal(s.stock.scrap, 10)
+  assert.ok(learn(s, 'recycling'))
+  assert.ok(learn(s, 'sorting'))
+  s.stock.bottles = 64
+  const e = economy(s)
+  assert.equal(salvageLimit(s, e, 'bottles'), 2)
+  assert.equal(recycle(s, e, 'bottles', 3), false)
+  assert.ok(recycle(s, e, 'bottles', 2))
+  assert.equal(s.stock.bottles, 0)
+})
+
+test('Catalytic Cracking conserves oil when the fuel tank fills offline', () => {
+  const s = newGame()
+  s.phase = 1
+  s.tech.industry = 1
+  s.buildings.tanks = 1
+  s.workers = 1
+  Object.assign(s.stock, { oil: 5000, metal: 500, data: 12000, fuel: 11480 })
+  assert.ok(learn(s, 'derricks'))
+  assert.ok(learn(s, 'cracking'))
+  assert.ok(assign(s, 'refiners', 1))
+  const { state } = decode(encode(s, 0), 60000)
+  assert.equal(state.stock.oil, 230)
+  assert.equal(state.stock.fuel, 11500)
+})
+
+test('gravity assists apply to the next launch, while sample upgrades apply on return', () => {
+  const s = newGame()
+  s.phase = 2
+  s.tech.industry = s.tech.travel = 1
+  s.buildings.tanks = 2
+  s.workers = 2
+  Object.assign(s.stock, { ship: 2, fuel: 15000, minerals: 1275, dna: 10, data: 3e7 })
+  assert.ok(depart(s, 'moon'))
+  for (const id of ['trajectories', 'cores', 'sterile']) assert.ok(learn(s, id))
+  advance(s, 48)
+  assert.equal(idle(s), 0)
+  advance(s, 12)
+  assert.equal(s.stock.minerals, 150)
+  assert.ok([4, 20].includes(s.stock.dna))
+  assert.ok(depart(s, 'moon'))
+  const { state } = decode(encode(s, 0), 48000)
+  assert.equal(state.trips, 2)
+  assert.equal(state.stock.minerals, 300)
 })
 
 test('a full 93-shed save can expand storage past 100 with single and Max purchases', () => {
@@ -174,22 +238,57 @@ test('old saves can boost both worker and rocket XP and keep the gain offline', 
   assert.ok(Math.abs(state.stock.xp - rate * 1.2 * 60) < 1e-8)
 })
 
-test('offline catch-up pays at full rate up to 24 hours and retains rare finds', () => {
+test('idle production slows after the active window, caps at two weeks and retains rare finds', () => {
   const s = newGame()
   s.rockets.bottle = 1
   s.workers = 1
   assign(s, 'scavengers', 1)
   const saved = encode(s, 5000)
-  for (const hours of [0, 1, 24, 72]) {
+  for (const hours of [0, 1, 8, 24, 72, 336, 400]) {
     const { state, elapsed } = decode(saved, 5000 + hours * 3600000)
-    assert.equal(elapsed, Math.min(day, hours * 3600))
-    assert.equal(state.stock.xp, elapsed * 0.25)
-    assert.equal(state.stock.dolans, elapsed * 0.15)
+    assert.equal(elapsed, Math.min(14 * day, hours * 3600))
+    const credit = Math.min(1200, elapsed) + Math.max(0, elapsed - 1200) * 0.15
+    assert.equal(state.stock.xp, credit * 0.25)
+    assert.equal(state.stock.dolans, credit * 0.15)
     assert.equal(state.stock.scrap, hours ? 200 : 0)
     assert.equal(state.stock.copper, hours ? 8 : 0)
   }
   assert.throws(() => decode(saved.replace('"version":1', '"version":7')))
   assert.throws(() => decode(JSON.stringify({ ...s, workers: -1 })))
+})
+
+test('leaving a tab running and reopening a save share one night shift, without slowing flights', () => {
+  const s = newGame()
+  s.phase = 2
+  s.tech.industry = s.tech.travel = 1
+  s.buildings.garage = 4
+  s.workers = 20
+  s.stock.ship = 10
+  s.rockets.bottle = 1
+  assert.ok(depart(s, 'europa'))
+  const live = structuredClone(s)
+  for (let i = 0; i < 8 * 60; i++) advance(live, 60)
+  const halfway = decode(encode(s, 0), 4 * 3600000).state
+  assert.equal(halfway.trips, 1)
+  const resumed = decode(encode(halfway, 4 * 3600000), 8 * 3600000).state
+  assert.equal(resumed.stock.xp, live.stock.xp)
+  assert.ok(resumed.stock.xp < 2 * 3600 * 0.25)
+  assert.equal(idle(resumed), 20)
+  const before = resumed.stock.xp
+  resumed.lastAction = resumed.time
+  advance(resumed, 60)
+  assert.equal(resumed.stock.xp - before, 15)
+})
+
+test('old saves enter the night shift from the save time and cannot import a future action', () => {
+  const s = newGame()
+  s.time = day
+  s.rockets.bottle = 1
+  delete s.lastAction
+  delete s.frontier
+  const restored = decode(encode(s, 0), 60000).state
+  assert.equal(restored.stock.xp, 15)
+  assert.throws(() => decode(encode({ ...s, lastAction: day + 1 }, 0), 0))
 })
 
 test('workers stop at shortages, resume from supply and do not consume inputs at full storage', () => {
@@ -325,6 +424,13 @@ test('phase gates, returning crew, shared land and optional prestige survive sav
   assert.ok(buy(s, economy(s), 'buildings', 'tanks', 10))
   Object.assign(s.stock, { data: 1e12, metal: 2e5, fuel: 2e5 })
   assert.ok(learn(s, 'comms'))
+  assert.equal(learn(s, 'travel'), false)
+  assert.ok(buy(s, economy(s), 'rockets', 'apollo', 1))
+  assert.ok(buy(s, economy(s), 'rockets', 'boogaloo', 1))
+  assert.ok(buy(s, economy(s), 'rockets', 'freighter', 3))
+  assert.equal(learn(s, 'travel'), false)
+  s.tech.elevator = 1
+  s.civilization.stages.elevator = 3
   assert.ok(learn(s, 'travel'))
   assert.equal(s.phase, 2)
   assert.ok(recruit(s, economy(s), 3))
@@ -339,25 +445,124 @@ test('phase gates, returning crew, shared land and optional prestige survive sav
   assert.ok(buy(state, economy(state), 'buildings', 'hangar', 10))
   Object.assign(state.stock, { minerals: 2e7, dna: 1e5, ship: 20 })
   assert.ok(learn(state, 'extraction'))
+  assert.equal(learn(state, 'settlement'), false)
+  for (let i = 0; i < 2; i++) {
+    assert.ok(depart(state, 'moon'))
+    advance(state, 60)
+    assert.ok(survey(state))
+  }
+  assert.equal(learn(state, 'settlement'), false)
+  state.tech.ring = 1
+  state.civilization.stages.ring = 3
   assert.ok(learn(state, 'settlement'))
-  assert.equal(economy(state).land, 25)
+  assert.equal(economy(state).land, 125)
   assert.ok(settle(state, 'desert'))
   assert.ok(buy(state, economy(state), 'buildings', 'habitat', 1))
-  assert.equal(economy(state).land, 63)
-  assert.equal(buy(state, economy(state), 'buildings', 'farm', 100), false)
+  assert.equal(economy(state).land, 163)
+  assert.equal(buy(state, economy(state), 'buildings', 'farm', 200), false)
   assert.equal(learn(state, 'radiation'), false)
   assert.ok(buy(state, economy(state), 'buildings', 'pump', 1))
   assert.ok(assign(state, 'biologists', 1))
   advance(state, 100)
   assert.equal(state.stock.biomass, 100)
   assert.ok(learn(state, 'radiation'))
-  assert.equal(economy(state).land, 127)
+  assert.equal(economy(state).land, 327)
   assert.ok(buy(state, economy(state), 'rockets', 'sling', 1))
   assert.equal(decode(encode(state, 0), 0).state.phase, 3)
   const next = resetRun(state)
   assert.equal(next.phase, 0)
   assert.equal(next.rockets.sling, 0)
   assert.equal(gather(next, economy(next), 'ambition'), 2)
+})
+
+test('ownership rewards start at each exact threshold, add to the same resource and survive prestige once', () => {
+  const s = newGame()
+  for (const [n, percent] of [
+    [24, 0], [25, 2], [49, 2], [50, 5], [99, 5], [100, 10],
+    [249, 10], [250, 16], [499, 16], [500, 24], [999, 24], [1000, 34],
+  ]) {
+    s.rockets.sling = n
+    achievements(s)
+    const e = economy(s)
+    assert.equal(e.passive.ambition, productionUnits(n) * 0.2 * (1 + percent / 100))
+  }
+  s.buildings.telescope = 50
+  s.phase = 3
+  achievements(s)
+  const next = resetRun(s)
+  const restored = decode(encode(next, 0), 0).state
+  assert.equal(gather(restored, economy(restored), 'ambition'), 2 * (1 + 39 / 100))
+  restored.rockets.sling = 1000
+  restored.buildings.telescope = 50
+  achievements(restored)
+  assert.equal(economy(restored).awardBonus.ambition, 44) // Also earned Look Up after gathering.
+})
+
+test('a pre-update prestige save credits the two intermediate tiers even after inventory resets', () => {
+  const old = newGame(1)
+  old.awards = [25, 50, 100, 1000].map(n => `rockets:sling:${n}`)
+  const { state } = decode(encode(old, 0), 0)
+  assert.equal(state.rockets.sling, 0)
+  assert.ok(state.awards.includes('rockets:sling:250'))
+  assert.ok(state.awards.includes('rockets:sling:500'))
+  assert.equal(economy(state).awardBonus.ambition, 34)
+  assert.equal(economy(decode(encode(state, 0), 0).state).awardBonus.ambition, 34)
+})
+
+test('legacy Return for Deposit pays once and backfills higher tiers before offline income', () => {
+  const s = newGame()
+  s.awards = [1, 16, 16]
+  s.rockets.bottle = 100
+  const { state } = decode(encode(s, 0), 60000)
+  assert.equal(state.stock.xp, productionUnits(100) * 0.25 * 1.1 * 60)
+  assert.equal(economy(state).mult.bottles, 1.05)
+  assert.equal(decode(encode(state, 60000), 60000).state.awards.length, state.awards.length)
+  for (const key of ['16', 'rockets:bottle:25', 'rockets:bottle:999', '__proto__']) {
+    assert.throws(() => decode(encode({ ...state, awards: [key] }, 0), 0))
+  }
+})
+
+test('automatic Max buys award every crossed tier at purchase, not before or at next load', () => {
+  const s = newGame()
+  s.rockets.sling = 24
+  s.automation.enabled = true
+  s.automation.orders.push({ group: 'rockets', id: 'sling', target: 100 })
+  const cost = quote(s, economy(s), 'rockets', 'sling', 76).cost.ambition
+  s.stock.ambition = cost
+  const initial = economy(s).passive.ambition
+  const { state } = decode(encode(s, 0), 90000)
+  const rate = productionUnits(100) * 0.2 * 1.1
+  assert.equal(state.rockets.sling, 100)
+  assert.ok(Math.abs(state.stock.ambition - (initial * 60 + rate * 30)) < 1e-6)
+  assert.equal(economy(state).passive.ambition, rate)
+})
+
+test('Dyson mass production makes every thousandth unit affordable within mature storage', () => {
+  const s = newGame()
+  s.phase = 3
+  for (const key in s.tech) s.tech[key] = 1
+  s.worlds.desert = 1000
+  s.rockets.bottle = 999
+  assert.ok(quote(s, economy(s), 'rockets', 'bottle', 1).cost.scrap > 1e12)
+  s.civilization.stages.sphere = 3
+  Object.assign(s.buildings, { tanks: 1000, shed: 1000, hangar: 1000, vault: 1000 })
+  for (const [group, catalog] of Object.entries(markets)) {
+    for (const id in catalog) {
+      s[group][id] = 999
+      const e = economy(s)
+      const { cost } = quote(s, e, group, id, 1)
+      for (const key in cost) {
+        assert.ok(cost[key] > 0 && cost[key] <= e.cap[key], `${id}: ${key}`)
+        s.stock[key] = cost[key]
+      }
+      assert.ok(buy(s, e, group, id, Infinity), id)
+      assert.equal(s[group][id], 1000)
+    }
+  }
+  achievements(s)
+  const e = economy(s)
+  assert.ok(e.awardBonus.dna >= 20)
+  assert.ok(e.awardBonus.minerals >= 20)
 })
 
 test('a fresh run reaches colonies on schedule without trading or seeded resources', () => {
@@ -368,6 +573,7 @@ test('a fresh run reaches colonies on schedule without trading or seeded resourc
     const start = s.time
     while (!purchase()) {
       assert.ok(s.time - start < day, `${label} stalled for a full offline cycle`)
+      s.lastAction = s.time
       advance(s, interval)
     }
   }
@@ -382,6 +588,14 @@ test('a fresh run reaches colonies on schedule without trading or seeded resourc
     }
   }
   function research(id) { waitFor(id, () => learn(s, id)) }
+  function construct(id) {
+    research(id)
+    for (const stage of structures[id].stages) {
+      waitFor(stage.name, () => startStage(s, id))
+      advance(s, remaining(s, id))
+      assert.ok(commissionStage(s, id))
+    }
+  }
   function click(key, n) { clicks(s, key, n); advance(s, n / 2) }
 
   click('ambition', 10)
@@ -430,6 +644,9 @@ test('a fresh run reaches colonies on schedule without trading or seeded resourc
   build('boogaloo', 5)
   research('comms')
   build('freighter', 3)
+  build('apollo', 10)
+  build('tanks', 25)
+  construct('elevator')
   research('travel')
 
   interval = 3600
@@ -445,6 +662,11 @@ test('a fresh run reaches colonies on schedule without trading or seeded resourc
   build('cruiser', 3)
   research('extraction')
   build('neumann', 5)
+  waitFor('lunar survey', () => depart(s, 'moon'))
+  advance(s, 60)
+  for (let i = 0; i < 2; i++) waitFor('star survey', () => survey(s))
+  build('neumann', 10)
+  construct('ring')
   research('settlement')
   assert.equal(s.phase, 3)
   assert.ok(s.time >= day && s.time <= 4 * day, `First colony took ${s.time / day} days`)

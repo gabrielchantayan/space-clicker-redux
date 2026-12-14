@@ -1,11 +1,17 @@
-import { resources, resourceKeys, rockets, buildings, workshop, markets, salvage, jobs, careers, research, missions, worlds, offers, gates, milestones } from './catalog.js'
+import { resources, resourceKeys, rockets, buildings, workshop, markets, salvage, jobs, careers, research, upgrades, missions, worlds, offers, gates, milestones } from './catalog.js'
 import { add, affordable, counts, log, pay } from './model.js'
 import { newAutomation, nextCycle, interval } from './automation.js'
-import { newGalaxy, applyGalaxy, galaxyCount } from './galaxy.js'
-import { newDispatch, applyDispatch, updateDispatch, carryDispatch } from './dispatch.js'
-import { newCivilization, applyCivilization, civilizationPrestige } from './civilization.js'
+import { newGalaxy, applyGalaxy, galaxyCount, systemLimit } from './galaxy.js'
+import { newDispatch, applyDispatch, updateDispatch, carryDispatch, contracts } from './dispatch.js'
+import { newCivilization, applyCivilization, civilizationPrestige, runQueue } from './civilization.js'
+import { newFrontier, applyFrontier, frontierPrestige, expeditions } from './frontier.js'
+import { missingRequirement, matchedRoutes } from './requirements.js'
 
 export const day = 86400
+export const offlineLimit = 14 * day
+export const activeWindow = 20 * 60
+export const idleEfficiency = 0.15
+export const resting = s => s.time >= s.lastAction + activeWindow
 const sum = values => Object.values(values).reduce((a, b) => a + b, 0)
 const converters = Object.keys(jobs).filter(id => jobs[id].input)
 const generators = Object.keys(jobs).filter(id => !jobs[id].input)
@@ -19,12 +25,12 @@ export const worldCost = { minerals: 500000, ship: 10, fuel: 30000 }
 
 export function newGame(prestige = 0) {
   return {
-    version: 1, saved: Date.now(), time: 0, phase: 0, prestige, career: 0, workers: 0, population: 0,
+    version: 1, saved: Date.now(), time: 0, lastAction: 0, phase: 0, prestige, career: 0, workers: 0, population: 0,
     stock: counts(resources), rockets: counts(rockets), buildings: counts(buildings), workshop: counts(workshop), worlds: counts(worlds),
     jobs: counts(jobs), tech: counts(research), away: counts(missions), finds: { scrap: Math.random(), bottles: Math.random() },
     clicks: 0, launches: 0, trips: 0, trades: 0, trade: -1, traderAt: 120, traderEnds: 0,
     events: [], awards: [], motion: true, sound: false,
-    galaxy: newGalaxy(), dispatch: newDispatch(), civilization: newCivilization(), automation: newAutomation(),
+    galaxy: newGalaxy(), dispatch: newDispatch(), civilization: newCivilization(), automation: newAutomation(), frontier: newFrontier(),
   }
 }
 export const claimed = s => sum(s.jobs) + Object.keys(missions).reduce((a, k) => a + (s.away[k] ? missions[k].crew : 0), 0)
@@ -32,28 +38,106 @@ export const idle = s => s.workers + s.population - claimed(s)
 export const totalRockets = s => sum(s.rockets)
 export const totalBuildings = s => sum(s.buildings)
 export const totalWorlds = s => sum(s.worlds) + galaxyCount(s)
-export const prestigeGain = s => s.phase === 3 ? 1 + s.tech.swarm + s.tech.beyond + civilizationPrestige(s) : 0
-export const badges = [
-  ['Look Up', 'Stare at the sky', s => s.clicks > 0 && s.stock.ambition >= 1],
-  ['Lift Off', 'Own a Bottle Rocket', s => s.rockets.bottle > 0],
-  ['Help Wanted', 'Recruit your first helper', s => s.workers > 0],
-  ['On the Payroll', 'Get hired at McDoodles', s => s.career > 0],
-  ['Fleet Manager', 'Own 100 generators', s => totalRockets(s) >= 100],
-  ['Handshake', 'Trade with a merchant', s => s.trades > 0],
-  ['Heavy Industry', 'Start building real rockets', s => s.phase >= 1],
-  ['Out There', 'Complete an expedition', s => s.trips > 0],
-  ['Second Home', 'Settle a planet', s => s.phase === 3],
-  ['Posthuman', 'Abandon biological limitations', s => s.tech.beyond],
-  ['Star Power', 'Complete a Dyson Swarm', s => s.tech.swarm],
-  ['Once More', 'Prestige for the first time', s => s.prestige > 0],
+export const prestigeGain = s => s.phase === 3 ? 1 + s.tech.swarm + s.tech.beyond + civilizationPrestige(s) + frontierPrestige(s) : 0
+function badge(group, icon, name, hint, resource, count, target = 1) {
+  return { group, icon, name, hint, resource, count, target, percent: 5 }
+}
+function completed(items, catalog) {
+  let n = 0
+  for (const id in catalog) if (items[id]) n++
+  return n
+}
+
+// The original awards have numeric save IDs. New ownership tiers use catalog keys
+// so inserting an item never changes the rewards on an existing save.
+const original = [
+  badge('Backyard', 'Telescope', 'Look Up', 'Stare at the sky', 'ambition', s => s.clicks > 0 && s.stock.ambition >= 1),
+  badge('Backyard', 'Rocket', 'Lift Off', 'Own a Bottle Rocket', 'bottles', s => s.rockets.bottle),
+  badge('Backyard', 'UserPlus', 'Help Wanted', 'Recruit your first helper', 'scrap', s => s.workers),
+  badge('Backyard', 'BriefcaseBusiness', 'On the Payroll', 'Get hired at McDoodles', 'dolans', s => s.career),
+  badge('Industry', 'Boxes', 'Fleet Manager', 'Own 100 generators', 'data', totalRockets, 100),
+  badge('Operations', 'Handshake', 'Handshake', 'Trade with a merchant', 'dolans', s => s.trades),
+  badge('Industry', 'Factory', 'Heavy Industry', 'Start building real rockets', 'metal', s => s.phase),
+  badge('Exploration', 'Orbit', 'Out There', 'Complete an expedition', 'minerals', s => s.trips),
+  badge('Colonization', 'House', 'Second Home', 'Settle a planet', 'food', s => s.phase === 3),
+  badge('Colonization', 'Dna', 'Posthuman', 'Abandon biological limitations', 'dna', s => s.tech.beyond),
+  badge('Megastructures', 'Sun', 'Star Power', 'Complete a Dyson Swarm', 'data', s => s.tech.swarm),
+  badge('Frontier', 'RotateCcw', 'Once More', 'Prestige for the first time', 'xp', s => s.prestige),
+  badge('Industry', 'Moon', 'Paul’s Back', 'Build both A Paul-O rockets', 'fuel', s => s.rockets.apollo && s.rockets.boogaloo),
+  badge('Colonization', 'Route', 'Supply Chain Reaction', 'Operate four ×2 shipping routes', 'ship', matchedRoutes, 4),
+  badge('Megastructures', 'Flame', 'Some Assembly Required', 'Commission the Stellar Engine', 'fuel', s => s.civilization.stages.engine, 3),
+  badge('Megastructures', 'Infinity', 'Landlord of Everything', 'Finish Artificial Universes', 'dna', s => s.civilization.stages.universes, 3),
+  null, // Return for Deposit is now the first Bottle Rocket tier.
+  badge('Backyard', 'Monitor', 'Y2K Compliant', 'Run both editions of Rocket Simulator', 'xp', s => s.rockets.sim && s.rockets.sim2),
+  badge('Backyard', 'Wrench', 'Some Parts Included', 'Buy 10 Workshop levels', 'scrap', s => sum(s.workshop), 10),
+  badge('Operations', 'Radio', 'Is This Thing On?', 'Respond to a random event', 'ambition', s => s.dispatch.answered),
+  badge('Operations', 'Headphones', 'Please Hold', 'Handle 25 events in one run', 'data', s => s.dispatch.answered, 25),
+  badge('Operations', 'ClipboardCheck', 'Paper Trail', 'Claim every contract', 'dolans', s => completed(s.dispatch.status, contracts), Object.keys(contracts).length),
+  badge('Operations', 'Store', 'Frequent Buyer', 'Complete 20 trades in one run', 'dolans', s => s.trades, 20),
+  badge('Industry', 'Construction', 'Zoning Violation', 'Own 100 buildings', 'metal', totalBuildings, 100),
+  badge('Industry', 'Users', 'All Hands', 'Recruit 500 helpers', 'xp', s => s.workers, 500),
+  badge('Megastructures', 'ArrowUpFromLine', 'Going Up', 'Commission the Space Elevator', 'metal', s => s.civilization.stages.elevator, 3),
+  badge('Exploration', 'Satellite', 'Rush Hour', 'Have all three expeditions in flight at once', 'ship', s => completed(s.away, missions), 3),
+  badge('Exploration', 'Compass', 'Out of Office', 'Complete 100 expeditions', 'minerals', s => s.trips, 100),
+  badge('Exploration', 'Map', 'Here Be Planets', 'Survey every star system', 'data', s => s.galaxy.surveyed, systemLimit),
+  badge('Megastructures', 'CircleDot', 'Put a Ring on It', 'Commission the Orbital Ring', 'ship', s => s.civilization.stages.ring, 3),
+  badge('Colonization', 'Globe', 'Local Group', 'Settle 10 planets in the Atlas', 'biomass', galaxyCount, 10),
+  badge('Colonization', 'Building2', 'Metropolis', 'Grow a population of one million', 'water', s => s.population, 1e6),
+  badge('Colonization', 'GitFork', 'Four Possible Futures', 'Adopt all four civilization paths in one run', 'dna', s => Object.keys(s.civilization.paths).length, 4),
+  badge('Operations', 'GraduationCap', 'No More Homework', 'Complete every Research upgrade', 'xp', s => completed(s.tech, upgrades), Object.keys(upgrades).length),
+  badge('Megastructures', 'Eclipse', 'Lights Out', 'Enclose a star in a Dyson Sphere', 'data', s => s.civilization.stages.sphere, 3),
+  badge('Frontier', 'PhoneCall', 'Collect Call', 'Welcome the first Frontier expedition home', 'data', s => s.frontier.history.length),
+  badge('Frontier', 'KeyRound', 'Check Your Pockets', 'Recover Paul’s keys in Lost & Found', 'ship', s => s.frontier.history.length, 5),
+  badge('Frontier', 'Mail', 'You’ve Got Mail', 'Complete Return to Sender', 'fuel', s => s.frontier.history.length, 6),
+  badge('Frontier', 'Copy', 'Paul, Paul, Paul & Paul', 'Bring back The Other Pauls', 'dna', s => s.frontier.history.length, 7),
+  badge('Frontier', 'Hourglass', 'Where It All Began', 'Finish every Frontier expedition', 'ambition', s => s.frontier.history.length, expeditions.length),
 ]
-export function achievements(s) {
-  for (let i = 0; i < badges.length; i++) {
-    if (!s.awards.includes(i) && badges[i][2](s)) {
-      s.awards.push(i)
-      log(s, `Achievement: ${badges[i][0]}`, 'gold')
+export const badges = { ...original }
+export const ownership = {}
+const tiers = [[25, 2], [50, 3], [100, 5], [250, 6], [500, 8], [1000, 10]]
+for (const [group, items] of Object.entries({ ...markets, worlds })) {
+  const tracks = ownership[group] = {}
+  for (const [id, item] of Object.entries(items)) {
+    const output = item.output || item.boost || item.storage
+    const resource = output ? Object.keys(output)[0] : item.housing ? 'food' : 'dolans'
+    const ids = tiers.map(([target, percent]) => {
+      const key = group === 'rockets' && id === 'bottle' && target === 25 ? 16 : `${group}:${id}:${target}`
+      const name = key === 16 ? 'Return for Deposit' : `${item.name} ×${target.toLocaleString('en-US')}`
+      badges[key] = { name, resource, target, percent }
+      return key
+    })
+    tracks[id] = { item, resource, ids }
+  }
+}
+export const badgeCount = Object.keys(badges).length
+export function achievements(s, restoring = false) {
+  const before = s.awards.length
+  if (before === badgeCount) return false
+  const earned = new Set(s.awards)
+  function grant(id) {
+    const { name, percent, resource } = badges[id]
+    s.awards.push(id)
+    log(s, `${name} · +${percent}% ${resources[resource][0]} production`, 'gold')
+  }
+  for (let i = 0; i < original.length; i++) {
+    const goal = original[i]
+    if (goal && !earned.has(i) && goal.count(s) >= goal.target) grant(i)
+  }
+  for (const group in ownership) {
+    for (const id in ownership[group]) {
+      const { ids } = ownership[group][id]
+      let n = s[group][id]
+      // Older prestige saves may have cleared inventory before new tiers were added.
+      if (restoring) {
+        for (const key of ids) if (earned.has(key)) n = Math.max(n, badges[key].target)
+      }
+      for (const key of ids) {
+        if (n < badges[key].target) break
+        if (!earned.has(key)) grant(key)
+      }
     }
   }
+  return s.awards.length !== before
 }
 export function multiplier(n) {
   let m = 1
@@ -100,6 +184,7 @@ export function productionGain(e, f, key, amount) {
 }
 
 export function jobInput(s, id) {
+  if (id === 'refiners' && s.tech.cracking) return { oil: 1 }
   if (id === 'biologists') {
     if (s.tech.silicon) return { metal: 2 }
     if (s.tech.skin) return { food: 1, water: 2 }
@@ -107,16 +192,21 @@ export function jobInput(s, id) {
   return jobs[id].input
 }
 export function growthCost(s) {
-  return { food: s.tech.skin ? 10 : 20, water: 20 }
+  return { food: s.tech.skin ? 10 : 20, water: s.tech.filtration ? 10 : 20 }
 }
 
 // Derived values are recomputed after purchases, not stored in a save.
 export function economy(s) {
   const cap = {}, mult = {}, passive = counts(resources)
   const bonus = 1 + s.prestige
+  const awardBonus = counts(resources)
+  for (const id of s.awards) {
+    const { resource, percent } = badges[id]
+    awardBonus[resource] += percent
+  }
   for (const k of resourceKeys) {
     cap[k] = resources[k][3] ?? Infinity
-    mult[k] = bonus
+    mult[k] = bonus * (1 + awardBonus[k] / 100)
   }
   let capacity = 3 + 500 * s.tech.ring, housing = 0, area = 100 * s.tech.ring, used = 0
   for (const id in s.tech) {
@@ -152,10 +242,11 @@ export function economy(s) {
   area += applyGalaxy(s, passive)
   applyDispatch(s, passive, mult)
   applyCivilization(s, passive, mult)
+  applyFrontier(s, passive, mult)
   for (const k of resourceKeys) passive[k] *= mult[k]
   const base = { ...passive }
   const land = area * (1 + s.tech.radiation) - used
-  const e = { cap, mult, passive, base, capacity, land, labor: s.tech.limbs ? 10 : 1, housing: s.tech.liquid ? Infinity : housing }
+  const e = { cap, mult, awardBonus, passive, base, capacity, land, labor: s.tech.limbs ? 10 : 1, housing: s.tech.liquid ? Infinity : housing }
   for (const id of generators) {
     if (s.jobs[id]) base[jobs[id].key] += crewRate(e, id, s.jobs[id])
   }
@@ -195,19 +286,24 @@ function loot(s, e, key, amount) {
     s.stock[rare] = Math.min(e.cap[rare], s.stock[rare] + count)
   }
 }
+export function salvageCost(s, key) {
+  return salvage[key].amount * (s.tech.sorting ? 0.8 : 1)
+}
 export function salvageLimit(s, e, key) {
-  const { component, amount } = salvage[key]
-  return Math.floor(Math.min(s.stock[key] / amount, e.cap[component] - s.stock[component]))
+  const { component } = salvage[key]
+  return Math.floor(Math.min(s.stock[key] / salvageCost(s, key), e.cap[component] - s.stock[component]))
 }
 export function recycle(s, e, key, n) {
-  const { component, amount } = salvage[key]
+  const { component } = salvage[key]
   if (!Number.isInteger(n) || n < 1 || n > salvageLimit(s, e, key)) return false
-  s.stock[key] -= n * amount
+  s.stock[key] -= n * salvageCost(s, key)
   s.stock[component] += n
   return true
 }
+const clickTech = { ambition: 'charts', dolans: 'overtime', scrap: 'magnet', bottles: 'magnet' }
 export function clickYield(s, e, k) {
-  return (k === 'dolans' ? careers[s.career][1] : 1) * e.mult[k] + e.base[k] * 0.1
+  const base = (k === 'dolans' ? careers[s.career][1] : 1) * e.mult[k] + e.base[k] * 0.1
+  return s.tech[clickTech[k]] ? 2 * base : base
 }
 export function gather(s, e, k) {
   if (!resources[k]?.[2] || s.phase < resources[k][1]) return 0
@@ -228,7 +324,9 @@ export function unlocked(s, item) {
 }
 export function quote(s, e, group, id, quantity, reserves, target = Infinity) {
   const item = markets[group][id]
-  const factor = group === 'workshop' ? 2 : group === 'rockets' ? 1.15 : 1.12
+  // Once the Sphere supplies power, even the thousandth unit fits mature depots.
+  const factor = s.civilization.stages.sphere === 3 ? (group === 'workshop' ? 1.006 : 1.01)
+    : group === 'workshop' ? 2 : group === 'rockets' ? 1.15 : 1.12
   const scale = factor ** s[group][id]
   const limit = Math.min(target - s[group][id], item.land ? Math.floor(e.land / item.land) : Infinity)
   const price = n => {
@@ -259,7 +357,7 @@ export function buy(s, e, group, id, quantity, reserves, target) {
 }
 export function learn(s, id) {
   const item = research[id]
-  if (s.tech[id] || !unlocked(s, item) || !pay(s, item.cost)) return false
+  if (s.tech[id] || !unlocked(s, item) || missingRequirement(s, id) || !pay(s, item.cost)) return false
   s.tech[id] = 1
   log(s, `${item.name} complete.`, 'good')
   if (id === gates[s.phase]) {
@@ -298,6 +396,9 @@ export function settle(s, id) {
   log(s, `Settled a ${worlds[id].name}.`, 'good')
   return true
 }
+export const flightTime = (s, m) => m.duration * (s.tech.trajectories ? 0.8 : 1)
+export const expeditionMinerals = (s, m) => m.minerals * (s.tech.cores ? 1.5 : 1)
+export const expeditionDNA = (s, m) => m.dna * (s.tech.sterile ? 2 : 1)
 export function depart(s, id) {
   const m = missions[id]
   if (s.phase < 2 || s.away[id] || idle(s) < m.crew || s.stock.ship < m.ships) return false
@@ -306,7 +407,7 @@ export function depart(s, id) {
 function launch(s, id) {
   const m = missions[id]
   s.stock.ship -= m.ships
-  s.away[id] = s.time + m.duration
+  s.away[id] = s.time + flightTime(s, m)
   log(s, `${m.name} departed.`)
   return true
 }
@@ -316,8 +417,8 @@ function arrivals(s, e) {
     const m = missions[id]
     s.away[id] = 0
     s.trips++
-    const dna = m.dna * (Math.random() < 0.2 ? 5 : 1)
-    const found = Math.min(m.minerals, Math.floor(e.cap.minerals - s.stock.minerals))
+    const dna = expeditionDNA(s, m) * (Math.random() < 0.2 ? 5 : 1)
+    const found = Math.min(expeditionMinerals(s, m), Math.floor(e.cap.minerals - s.stock.minerals))
     s.stock.minerals += found
     s.stock.dna += dna
     log(s, `${m.name} returned: +${found} exotics, +${dna} DNA.`, 'good')
@@ -337,6 +438,8 @@ export function trade(s, e) {
 
 // Only explicitly managed jobs can give up workers for a launch. Manual assignments stay put.
 export function automate(s, e) {
+  const initial = e, workers = s.workers
+  let launched = false
   const { orders, reserve, jobs: targets, hire, repeat } = s.automation
   for (const { group, id, target } of orders) {
     if (s[group][id] >= target) continue
@@ -358,6 +461,7 @@ export function automate(s, e) {
     available -= m.crew
     // Staff targets are reconciled below, before production resumes.
     launch(s, id)
+    launched = true
   }
   let changed = false
   for (const id in targets) {
@@ -368,28 +472,47 @@ export function automate(s, e) {
       changed = true
     }
   }
-  return changed ? economy(s) : e
+  const rewarded = (initial !== e || s.workers !== workers || launched) && achievements(s)
+  return changed || rewarded ? economy(s) : e
+}
+
+// No minute-by-minute polling during an overnight build. Only idle queues
+// waiting on supplies need to check stock at the next order cycle.
+function nextBuild(s) {
+  let next = Infinity
+  for (const id in s.civilization.queue) {
+    const build = s.civilization.building[id]
+    const due = build && build.start + build.duration
+    next = Math.min(next, due > s.time ? due : nextCycle(s))
+  }
+  return next
 }
 
 // Integrate to the next full/empty buffer, mission return or scheduled order, not individual ticks.
 export function advance(s, elapsed, e = economy(s)) {
   if (elapsed <= 0) return e
-  const end = s.time + Math.min(elapsed, day)
+  const end = s.time + Math.min(elapsed, offlineLimit)
+  const shiftEnd = s.lastAction + activeWindow
   let cycle = s.automation.enabled ? nextCycle(s) : Infinity
+  let construction = nextBuild(s)
   while (s.time < end) {
     const { rate, activity } = flow(s, e)
-    let next = Math.min(end, cycle)
+    // Only resource flow slows on the night shift. Flights, construction and
+    // automation keep their real schedules, even across a save or a sleeping tab.
+    const working = s.time < shiftEnd
+    const efficiency = working ? 1 : idleEfficiency
+    let next = Math.min(end, cycle, construction, working ? shiftEnd : Infinity)
     for (const id in s.away) if (s.away[id]) next = Math.min(next, s.away[id])
     let boundary = null
     for (const k of resourceKeys) {
       if (!rate[k]) continue
-      const dt = rate[k] < 0 ? -s.stock[k] / rate[k] : (e.cap[k] - s.stock[k]) / rate[k]
+      const dt = (rate[k] < 0 ? -s.stock[k] : e.cap[k] - s.stock[k]) / (rate[k] * efficiency)
       if (s.time + dt < next) {
         next = s.time + dt
         boundary = k
       }
     }
-    const dt = next - s.time
+    const dt = (next - s.time) * efficiency
     for (const k of resourceKeys) {
       if (rate[k]) s.stock[k] = Math.min(e.cap[k], Math.max(0, s.stock[k] + dt * rate[k]))
     }
@@ -399,11 +522,19 @@ export function advance(s, elapsed, e = economy(s)) {
       loot(s, e, k, Math.max(0, rate[k] + used) * dt)
     }
     s.time = next
+    const trips = s.trips
     arrivals(s, e)
+    if (s.trips !== trips && achievements(s)) e = economy(s)
     if (next === cycle) {
       e = automate(s, e)
-      achievements(s)
       cycle += interval
+    }
+    if (next === construction) {
+      if (runQueue(s)) {
+        achievements(s)
+        e = economy(s)
+      }
+      construction = nextBuild(s)
     }
   }
   updateDispatch(s)

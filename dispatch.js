@@ -76,6 +76,18 @@ export const encounters = {
   discovery: event(0, 'Scientific breakthrough', 'A new fin design survived its first flight. Who gets the plans?',
     option('Send to researchers', { xp: 80 }),
     option('Run a public demo', { ambition: 250 }, { dolans: 60 }, 'ambition')),
+  window: event(0, 'Unplanned reentry', 'Your neighbor has returned the rocket. It came with most of his kitchen window.',
+    option('Study the impact', { xp: 90 }),
+    option('Pay for the window', { ambition: 120 }, { dolans: 50 }, 'scrap')),
+  float: event(0, 'The parade is over', 'The local soda company needs someone to dismantle a thirty-foot bottle made of smaller bottles.',
+    option('Invoice them', { dolans: 200 }),
+    option('Take payment in bottles', { bottles: 100 }, null, 'bottles')),
+  cat: event(0, 'Ground control to Mittens', 'A cat has fallen asleep on the launch button. The livestream has 800 viewers.',
+    option('Sell ad space', { dolans: 150 }, null, 'dolans'),
+    option('Install a second button', { xp: 300 }, { copper: 3 }, 'xp')),
+  raffle: event(0, 'First prize', 'The raffle prize is a ride on your rocket. The winner weighs considerably more than a bottle cap.',
+    option('Issue a rain check', { ambition: 150 }),
+    option('Build a simulator instead', { xp: 400 }, { scrap: 50 }, 'ambition')),
   flare: event(1, 'Solar storm', 'The observatory can collect readings or divert the surge to the refinery.',
     option('Record the flare', { data: 8000 }),
     option('Rewire the array', { fuel: 1200 }, { circuits: 8 }, 'fuel')),
@@ -85,6 +97,18 @@ export const encounters = {
   subsidy: event(1, 'Industry grant', 'The ministry will pay for training or match a shipment of raw materials.',
     option('Train engineers', { xp: 1e6 }),
     option('Restock the foundry', { metal: 5000 }, { scrap: 500 })),
+  suit: event(1, 'One small step', 'Paul has put both feet in the same leg of his spacesuit. The press is here.',
+    option('Sell the footage', { dolans: 3e6 }, null, 'dolans'),
+    option('Redesign the suit', { data: 50000 }, { circuits: 5 }, 'data')),
+  spoon: event(1, 'The good silverware', 'The foundry has melted the cafeteria cutlery. The night shift would like to eat soup.',
+    option('Switch to sandwiches', { xp: 50000 }),
+    option('Cast new spoons', { dolans: 5e5 }, { metal: 500 }, 'metal')),
+  spill: event(1, 'Black gold', 'There’s oil under the employee parking lot. There’s also an employee parking lot under the oil.',
+    option('File an insurance claim', { dolans: 8e5 }),
+    option('Install a pump', { data: 100000 }, { metal: 2000 }, 'oil')),
+  candle: event(1, 'Birthday launch', 'Paul ordered a cake with 40 candles. Purchasing sent 40 booster engines.',
+    option('Measure thrust', { data: 75000 }),
+    option('Run a hot-fire test', { xp: 2e6 }, { fuel: 5000 }, 'fuel')),
   debris: event(2, 'Meteor stream', 'An ore-rich debris field is crossing the survey route.',
     option('Map the stream', { data: 1e8 }),
     option('Convert a ship to a net', { minerals: 2500 }, { ship: 1 }, 'minerals')),
@@ -94,6 +118,18 @@ export const encounters = {
   beacon: event(2, 'Mysterious transmission', 'A beacon offers a navigation archive in exchange for a relay.',
     option('Study the carrier wave', { data: 2e8 }),
     option('Deploy a relay', { data: 1e9 }, { ship: 3 }, 'data')),
+  valet: event(2, 'Lunar parking ticket', 'Paul parked on the bright side. The fine doubles every lunar month.',
+    option('Contest jurisdiction', { data: 5e8 }),
+    option('Open a tow yard', { dolans: 5e9 }, { metal: 50000 }, 'ship')),
+  sneeze: event(2, 'Life on Europa', 'Something in the sample jar just sneezed. The lab would like the lid back.',
+    option('Analyze the sneeze', { dna: 80 }),
+    option('Fund a quarantine lab', { dna: 500 }, { data: 5e8 }, 'dna')),
+  typo: event(2, 'Send more chips', 'The lander needed microprocessors. We sent forty crates of sour cream and onion.',
+    option('Sell snacks to the crew', { dolans: 1e9 }),
+    option('Launch the correct shipment', { data: 3e9 }, { circuits: 100 }, 'data')),
+  lease: event(2, 'Rock for rent', 'An asteroid is listed as a studio apartment. No air, great light, 19-minute commute to itself.',
+    option('Photograph the listing', { data: 4e8 }),
+    option('Buy the mineral rights', { dna: 300 }, { dolans: 1e9 }, 'minerals')),
   spores: event(3, 'Alien spore exchange', 'A visiting ship offers dormant spores or a living colony.',
     option('Study the spores', { dna: 5000 }),
     option('Seed a greenhouse', { biomass: 5000 }, { water: 8000 }, 'biomass')),
@@ -103,7 +139,20 @@ export const encounters = {
   treaty: event(3, 'Interstellar grant', 'The Assembly will fund commerce or a joint mining venture.',
     option('Accept trade credits', { dolans: 2e10 }),
     option('Supply the venture', { minerals: 1e6 }, { food: 10000 }, 'minerals')),
+  potato: event(3, 'Mayor Potato', 'The first crop has won the local election. Its entire platform is irrigation.',
+    option('Publish the results', { dna: 10000 }),
+    option('Fund the canals', { data: 2e11 }, { metal: 50000 }, 'water')),
+  bakery: event(3, 'Rising rapidly', 'The sourdough starter has occupied Deck 6 and is asking for a seat on the council.',
+    option('Sequence the yeast', { dna: 40000 }),
+    option('Negotiate a bread deal', { dolans: 1e11 }, { water: 50000 }, 'food')),
+  clone: event(3, 'Paul on line two', 'Paul is calling to say he’s been cloned without permission. Paul on line one disagrees.',
+    option('Interview both Pauls', { data: 1e12 }),
+    option('Settle it with a DNA test', { dna: 1e5 }, { biomass: 25000 }, 'dna')),
+  moonlight: event(3, 'Lights out', 'The colony next door keeps leaving its artificial sun on. Nobody has slept in six months.',
+    option('Sell blackout curtains', { dolans: 4e11 }),
+    option('Fit a dimmer switch', { data: 5e12 }, { circuits: 500 }, 'data')),
 }
+const encountersCount = Object.keys(encounters).length
 const pools = []
 const focusPhase = {}
 for (const id in encounters) {
@@ -114,7 +163,7 @@ for (const id in encounters) {
 
 // Status: 0 open, 1 reward claimed, 2 generator built this run.
 export function newDispatch() {
-  return { status: counts(contracts), pending: null, nextAt: 75, focus: null }
+  return { status: counts(contracts), pending: null, nextAt: 75, focus: null, answered: 0, seen: [] }
 }
 export function carryDispatch(s, next) {
   for (const id in contracts) if (s.dispatch.status[id]) next.dispatch.status[id] = 1
@@ -123,7 +172,7 @@ export function loadDispatch(raw, s) {
   const d = newDispatch()
   requireValue(raw && typeof raw === 'object' && !Array.isArray(raw))
   for (const key in raw) requireValue(Object.hasOwn(d, key))
-  const { status, pending, nextAt, focus } = raw
+  const { status, pending, nextAt, focus, answered = 0, seen = [] } = raw
   requireValue(status && typeof status === 'object' && !Array.isArray(status))
   for (const id in status) {
     requireValue(Object.hasOwn(contracts, id))
@@ -136,6 +185,14 @@ export function loadDispatch(raw, s) {
   if (pending === null) requireValue(nextAt > 0)
   else requireValue(nextAt === 0 && typeof pending === 'string' && Object.hasOwn(encounters, pending) && encounters[pending].phase <= s.phase)
   requireValue(focus === null || (typeof focus === 'string' && Object.hasOwn(focusPhase, focus) && focusPhase[focus] <= s.phase))
+  requireValue(Number.isSafeInteger(answered) && answered >= 0)
+  requireValue(Array.isArray(seen) && seen.length <= answered && seen.length <= encountersCount && new Set(seen).size === seen.length)
+  for (const id of seen) {
+    requireValue(typeof id === 'string' && Object.hasOwn(encounters, id) && id !== pending)
+    requireValue(encounters[id].phase <= s.phase && encounters[id].phase === encounters[pending ?? seen[0]].phase)
+  }
+  d.answered = answered
+  d.seen = seen
   d.pending = pending
   d.nextAt = nextAt
   d.focus = focus
@@ -184,7 +241,11 @@ export function updateDispatch(s) {
   const d = s.dispatch
   if (d.pending || s.time < d.nextAt) return
   const pool = pools[s.phase]
-  d.pending = pool[Math.floor(Math.random() * pool.length)]
+  const last = d.seen.at(-1)
+  if (last && (encounters[last].phase !== s.phase || d.seen.length === pool.length)) d.seen = []
+  // Draw without replacement, including across reloads. Don't repeat at the deck boundary.
+  const available = pool.filter(id => id !== last && !d.seen.includes(id))
+  d.pending = available[Math.floor(Math.random() * available.length)]
   d.nextAt = 0
   log(s, `${encounters[d.pending].name} · Choose a response in Missions.`, 'gold')
 }
@@ -199,6 +260,8 @@ export function resolveEvent(s, e, id, index) {
   if (blockedReward(s, e, choice.reward) || (choice.cost && !pay(s, choice.cost))) return false
   add(s.stock, choice.reward, 1)
   if (choice.focus) d.focus = choice.focus
+  d.answered++
+  d.seen.push(id)
   d.pending = null
   // Schedule from the response, not the arrival: no bank of events after offline play.
   d.nextAt = s.time + 180 + Math.floor(Math.random() * 181)

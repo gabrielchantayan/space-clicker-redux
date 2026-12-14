@@ -1,15 +1,17 @@
 /** @jsx h */
 import { h, render, Fragment } from 'preact'
 import { useState, useRef, useEffect } from 'preact/hooks'
-import { Trophy, ChartNoAxesColumn, Save, Settings, X, Check, Download, Upload } from 'lucide-preact'
+import { ChartNoAxesColumn, Save, Settings, X, Download, Upload, Map } from 'lucide-preact'
 import '@fontsource-variable/geist/index.css'
 import './style.css'
 import mark from './orbit.svg'
 import { followScenery } from './scenery.js'
-import { Resources, Workers, Shop, Activity } from './panels.jsx'
+import { Resources, Navigation, Shop, Activity } from './panels.jsx'
+import { Roadmap } from './campaign.jsx'
+import { frontierOpen } from './frontier.js'
 import { fmt, clock } from './ui.jsx'
 import { log } from './model.js'
-import { newGame, advance, achievements, badges, economy, flow, totalRockets, totalBuildings, totalWorlds, prestigeGain, resetRun } from './game.js'
+import { newGame, advance, achievements, economy, flow, totalRockets, totalBuildings, totalWorlds, prestigeGain, resetRun, activeWindow, idleEfficiency, day, offlineLimit } from './game.js'
 import { careers, resources } from './catalog.js'
 import { encode, decode, saveKey } from './save.js'
 
@@ -21,11 +23,17 @@ function panorama({ scene, prestige, phase, time }) {
 }
 
 let s = newGame(), initialMessage = '', saveBlocked = false
+function summarizeIdle(elapsed) {
+  if (elapsed < 60) return
+  const reduced = Math.min(elapsed, Math.max(0, s.time - s.lastAction - activeWindow))
+  const credit = elapsed - reduced * (1 - idleEfficiency)
+  log(s, `Away ${clock(elapsed)} · ${clock(Math.round(credit))} of full-rate production.`, 'good')
+}
 function restore(text) {
   const { state, elapsed } = decode(text)
   s = state
   s.events = s.events.filter(row => !/^(Backyard rocket program started|Stare at the sky 10 times|Phase 0\d ·)/.test(row.message))
-  if (elapsed >= 60) log(s, `Offline production: ${clock(elapsed)}.`, 'good')
+  summarizeIdle(elapsed)
 }
 try {
   const saved = localStorage.getItem(saveKey)
@@ -34,6 +42,7 @@ try {
   saveBlocked = true
   initialMessage = 'Could not read your save. Autosave paused. Open Settings to import or reset.'
 }
+let page = frontierOpen(s) ? 'Frontier' : 'Rockets'
 let updateScene = followScenery(s)
 let e = economy(s), then = Date.now(), run = 0, popup = '', notice = initialMessage, noticeTimer
 let audio, lastSound = 0, lastSecond = -1
@@ -82,11 +91,11 @@ function act(fn, structural = true) {
   const previousLaunches = s.launches
   const result = fn()
   if (result) {
-    if (structural) {
+    const rewarded = achievements(s)
+    if (structural || rewarded) {
       e = economy(s)
       updateScene()
     }
-    achievements(s)
     if (s.launches > previousLaunches && s.motion && !reduced.matches) {
       root.querySelector('.panorama').animate({ filter: ['brightness(1.24)', 'brightness(1)'] }, 650)
     }
@@ -99,8 +108,23 @@ function open(name = '') {
   popup = name
   draw()
 }
+function go(name, item) {
+  popup = ''
+  page = name
+  draw()
+  const panel = root.querySelector('.shop')
+  const target = item && panel.querySelector(`[data-item="${item}"]`)
+  if (target) {
+    target.scrollIntoView({ block: 'center' })
+    if (s.motion && !reduced.matches) target.animate({ background: ['#78472e', 'transparent'] }, 1300)
+  } else {
+    panel.scrollTop = 0
+    if (matchMedia('(max-width: 960px)').matches) root.querySelector('nav').scrollIntoView()
+  }
+}
 function restart(next) {
   s = next
+  page = frontierOpen(s) ? 'Frontier' : 'Rockets'
   updateScene = followScenery(s)
   then = Date.now()
   run++
@@ -130,7 +154,8 @@ function Transfer() {
     show('Save imported')
   }
   return <Fragment>
-    <p>Local autosave: 15s · Offline limit: 24h</p>
+    <p>Local autosave every 15s · Up to {offlineLimit / day} days offline.</p>
+    <p>Night shift: after {activeWindow / 60} minutes without input, production runs at {idleEfficiency * 100}%. Flights and building timers keep full speed. Interact to resume full production.</p>
     <button class="action" onClick={download}><Download/>Export save</button>
     <h3>Import save</h3><input type="file" accept=".json,application/json" onChange={async event => {
       const file = event.currentTarget.files[0]
@@ -161,12 +186,12 @@ function Modal({ title }) {
     <div class="heading"><h2>{title}</h2><button class="text" aria-label="Close" onClick={() => open()}><X/></button></div>
     <div class="modal-content">
       {title === 'Settings' && <SettingsBody/>}
+      {title === 'Roadmap' && <Roadmap s={s} e={e} go={go}/>}
       {title === 'Statistics' && <Fragment>{Object.entries(stats).map(([key, v]) => <div class="stat" key={key}>{key}<b>{v}</b></div>)}
         <h3>Production multipliers</h3>{Object.keys(resources).filter(k => resources[k][1] <= s.phase).map(k => <div class="stat" key={k}>{resources[k][0]}<b>×{fmt(e.mult[k],2)}</b></div>)}
       </Fragment>}
-      {title === 'Achievements' && badges.map(([name, hint], i) => <div class={'badge ' + (s.awards.includes(i) ? 'won' : '')} key={name}><Trophy/><span><strong>{name}</strong><br/>{hint}</span>{s.awards.includes(i) && <Check/>}</div>)}
       {title === 'Reset game' && <Fragment><p>Permanently erase this local game, including achievements and prestige?</p><button class="action" onClick={() => restart(newGame())}>Erase game</button></Fragment>}
-      {title === 'Prestige' && <Fragment><p>Restart with ×{1 + s.prestige + prestigeGain(s)} production? Keep achievements, contract bonuses, blueprints and settings. Colonies, construction and automation rules reset.</p><button class="action" onClick={() => restart(resetRun(s))}>Prestige and restart</button></Fragment>}
+      {title === 'Prestige' && <Fragment><p>Restart with ×{1 + s.prestige + prestigeGain(s)} production? Keep achievements, contract bonuses, blueprints and settings. Colonies, construction, Frontier progress and automation rules reset.</p><button class="action" onClick={() => restart(resetRun(s))}>Prestige and restart</button></Fragment>}
     </div>
   </dialog>
 }
@@ -174,7 +199,7 @@ function Header() {
   return <header><div class="wrap mast">
     <h1><img src={mark} width="40" height="40" alt=""/>Space Clicker</h1>
     <div class="tools">
-      <button class="text" aria-label="Achievements" onClick={() => open('Achievements')}><Trophy/><span>Achievements</span></button>
+      <button class="text" aria-label="Roadmap" onClick={() => open('Roadmap')}><Map/><span>Roadmap</span></button>
       <button class="text" aria-label="Statistics" onClick={() => open('Statistics')}><ChartNoAxesColumn/><span>Statistics</span></button>
       <button class="text" aria-label="Save" disabled={saveBlocked} onClick={() => save(true)}><Save/><span>Save</span></button>
       <button class="text" aria-label="Settings" onClick={() => open('Settings')}><Settings/></button>
@@ -213,19 +238,27 @@ function Panorama({ src, moving }) {
 function draw() {
   const moving = s.motion && !reduced.matches
   lastSecond = Math.floor(s.time)
-  const props = { s, e, f: flow(s, e), act, moving, open }
+  const props = { s, e, f: flow(s, e), act, moving, open, page, go }
   render(<Fragment>
     <Header/>
     <Panorama src={panorama(s)} moving={moving}/>
     <main class="wrap" key={run}>
-      <div class="left"><Resources key={s.phase} {...props}/><Shop {...props}/></div>
-      <div class="right"><Workers {...props}/><Activity s={s}/></div>
+      <Navigation {...props}/>
+      <Shop key={page} {...props}/>
+      <aside><Resources {...props}/><Activity s={s}/></aside>
     </main>
     {popup && <Modal title={popup} key={popup}/>}
     {notice && <div class="toast" role="status">{notice}</div>}
   </Fragment>, root)
 }
 draw()
+// Account for the entire absence before starting another full-rate shift.
+function interact() {
+  if (Date.now() - then >= 1000) tick()
+  s.lastAction = s.time
+}
+root.addEventListener('pointerdown', interact, true)
+root.addEventListener('keydown', interact, true)
 setInterval(() => {
   if (document.hidden) return
   const producing = s.launches || s.workers || s.population || s.phase || s.buildings.telescope
@@ -240,7 +273,7 @@ document.addEventListener('visibilitychange', () => {
   else {
     const elapsed = Date.now() - then
     tick()
-    if (elapsed > 60000) log(s, `Offline production: ${clock(Math.min(86400, elapsed/1000))}.`, 'good')
+    summarizeIdle(Math.min(offlineLimit, elapsed / 1000))
     draw()
   }
 })

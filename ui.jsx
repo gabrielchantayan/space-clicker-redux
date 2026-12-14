@@ -2,7 +2,7 @@
 import { h } from 'preact'
 import { Rocket, Dna, Globe, LockKeyhole, Sparkles, Banknote, Cog, Milk, Gem, Cable, Cpu, Layers, Droplet, Fuel, Database, Navigation, Diamond, Wheat, Waves, Sprout, Mountain, UserRound, Wind, Monitor, Satellite, RadioTower, FlaskConical, Warehouse, Package, Bed, BookOpen, Factory, Cylinder, GitFork, Telescope } from 'lucide-preact'
 import { resources, buildings } from './catalog.js'
-import { productionGain, storageNeeded } from './game.js'
+import { day, productionGain, storageNeeded } from './game.js'
 
 const symbols = {
   ambition: Sparkles, dolans: Banknote, scrap: Cog, bottles: Milk, xp: Gem, copper: Cable, circuits: Cpu,
@@ -28,7 +28,9 @@ export function fmt(n, digits = 1, fixed = false) {
   return text.replace(/^(\d)(\d{3})(?=\.|$)/, '$1,$2') + suffixes[i]
 }
 export function clock(t) {
-  return [Math.floor(t / 3600), Math.floor(t / 60) % 60, Math.floor(t % 60)].map(n => String(n).padStart(2, '0')).join(':')
+  const days = Math.floor(t / day)
+  const time = [Math.floor(t / 3600) % 24, Math.floor(t / 60) % 60, Math.floor(t % 60)].map(n => String(n).padStart(2, '0')).join(':')
+  return days > 0 ? `${days}d ${time}` : time
 }
 export function rate(n) { return `${n < 0 ? '' : '+'}${fmt(n, 2)}/s` }
 export function list(amounts, suffix = '', scale = 1) {
@@ -49,8 +51,8 @@ export function storageHint(s, e, cost) {
 export function gains(e, f, output, units = 1) {
   return Object.entries(output).map(([k,v]) => `+${fmt(productionGain(e,f,k,v * units),2)} ${resources[k][0]}/s`).join(' · ')
 }
-export function Product({ icon, name, detail, cost, s, e, owned, children, extra }) {
-  return <div class="product"><Art id={icon} size={40}/><div class="product-info">
+export function Product({ item, icon, name, detail, cost, s, e, owned, children, extra }) {
+  return <div class="product" data-item={item}><Art id={icon} size={40}/><div class="product-info">
     <strong>{name}{owned != null && <span class="owned">{fmt(owned)}</span>}</strong>
     {detail && <div class="detail">{detail}</div>}{extra}{cost && storageHint(s, e, cost)}</div>
     {cost && <Price s={s} cost={cost}/>}{children}</div>

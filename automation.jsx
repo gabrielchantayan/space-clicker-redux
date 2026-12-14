@@ -5,6 +5,7 @@ import { ArrowUp, X } from 'lucide-preact'
 import { jobs, missions, resources, research } from './catalog.js'
 import { automate, idle, quote, unlocked } from './game.js'
 import { affordable } from './model.js'
+import { missingRequirement } from './requirements.js'
 import { orderCatalog, nextCycle, setOrder } from './automation.js'
 import { clock, fmt, storageHint } from './ui.jsx'
 
@@ -55,6 +56,8 @@ function orderStatus(s, e, { group, id, target }) {
   if (owned >= target) return <span class="good">Complete</span>
   if (!unlocked(s, item)) return `Requires ${research[item.requires].name}`
   if (item.land > e.land) return 'Needs land'
+  const goal = group === 'tech' && missingRequirement(s, id)
+  if (goal) return `${goal.label} ${goal.count(s)}/${goal.target} · ${goal.page}`
   const cost = group === 'tech' ? item.cost : quote(s, e, group, id, 1).cost
   const hint = storageHint(s, e, cost)
   const status = affordable(s, cost, 1, s.automation.reserve) ? 'Ready' : affordable(s, cost) ? 'Reserved' : 'Saving'

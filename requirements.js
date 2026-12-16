@@ -1,4 +1,5 @@
 import { galaxyCount, specialties } from './galaxy.js'
+import { evolution } from './catalog.js'
 
 export function matchedRoutes({ galaxy: g }) {
   let count = 0
@@ -20,7 +21,7 @@ export const requirements = {
   settlement: [
     { label: 'Expeditions returned', page: 'Expeditions', target: 3, count: s => s.trips, hint: 'Free up crew and launch expeditions. Dry Docks replace spent ships.' },
     { label: 'Systems surveyed', page: 'Atlas', target: 2, count: s => s.galaxy.surveyed, hint: 'Survey two systems to unlock Extrasolar Settlement.' },
-    { label: 'Orbital Ring stages', page: 'Projects', project: 'ring', target: 3, count: s => s.civilization.stages.ring },
+    { label: 'Orbital Ring stages', page: 'Projects', project: 'ring', target: 2, count: s => s.civilization.stages.ring },
   ],
   swarm: [
     { label: 'Atlas colonies', page: 'Atlas', target: 3, count: galaxyCount, hint: 'Settle a mine, a farm and a research colony on the map.' },
@@ -30,6 +31,9 @@ export const requirements = {
     { label: 'Colonists', page: 'Colonies', target: 50, count: s => s.population, hint: 'Build a Habitat and a Water Pump, then grow your population.' },
   ],
 }
+
+const habitat = { label: 'Orbital Ring stages', page: 'Projects', project: 'ring', target: 3, count: s => s.civilization.stages.ring }
+for (const id in evolution) (requirements[id] ??= []).unshift(habitat)
 
 export function missingRequirement(s, id) {
   return requirements[id]?.find(goal => goal.count(s) < goal.target)

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { achievements, advance, assign, buy, day, depart, economy, flow, gather, idle, learn, newGame, productionGain, productionUnits, promote, quote, recruit, recycle, resetRun, salvageLimit, settle, storageNeeded, trade } from './game.js'
 import { decode, encode } from './save.js'
 import { buildings, markets, offers, research, rockets } from './catalog.js'
-import { survey } from './galaxy.js'
-import { commissionStage, remaining, startStage, structures } from './civilization.js'
+import { colonize, setRoute, survey } from './galaxy.js'
+import { assignCrew, commissionStage, remaining, startStage, structures } from './civilization.js'
 
 function clicks(s, key, n) {
   const e = economy(s)
@@ -247,7 +247,7 @@ test('idle production slows after the active window, caps at two weeks and retai
   for (const hours of [0, 1, 8, 24, 72, 336, 400]) {
     const { state, elapsed } = decode(saved, 5000 + hours * 3600000)
     assert.equal(elapsed, Math.min(14 * day, hours * 3600))
-    const credit = Math.min(1200, elapsed) + Math.max(0, elapsed - 1200) * 0.15
+    const credit = Math.min(3600, elapsed) + Math.max(0, elapsed - 3600) * 0.35
     assert.equal(state.stock.xp, credit * 0.25)
     assert.equal(state.stock.dolans, credit * 0.15)
     assert.equal(state.stock.scrap, hours ? 200 : 0)
@@ -272,7 +272,7 @@ test('leaving a tab running and reopening a save share one night shift, without 
   assert.equal(halfway.trips, 1)
   const resumed = decode(encode(halfway, 4 * 3600000), 8 * 3600000).state
   assert.equal(resumed.stock.xp, live.stock.xp)
-  assert.ok(resumed.stock.xp < 2 * 3600 * 0.25)
+  assert.equal(resumed.stock.xp, (3600 + 7 * 3600 * 0.35) * 0.25)
   assert.equal(idle(resumed), 20)
   const before = resumed.stock.xp
   resumed.lastAction = resumed.time
@@ -453,8 +453,12 @@ test('phase gates, returning crew, shared land and optional prestige survive sav
   }
   assert.equal(learn(state, 'settlement'), false)
   state.tech.ring = 1
-  state.civilization.stages.ring = 3
+  state.civilization.stages.ring = 1
+  assert.equal(learn(state, 'settlement'), false)
+  state.civilization.stages.ring = 2
   assert.ok(learn(state, 'settlement'))
+  assert.equal(learn(state, 'skin'), false)
+  state.civilization.stages.ring = 3
   assert.equal(economy(state).land, 125)
   assert.ok(settle(state, 'desert'))
   assert.ok(buy(state, economy(state), 'buildings', 'habitat', 1))
@@ -565,8 +569,10 @@ test('Dyson mass production makes every thousandth unit affordable within mature
   assert.ok(e.awardBonus.minerals >= 20)
 })
 
-test('a fresh run reaches colonies on schedule without trading or seeded resources', () => {
+test('a fresh run reaches the Frontier without trading or seeded resources', t => {
   const s = newGame()
+  s.galaxy.seed = 0
+  s.finds.scrap = s.finds.bottles = 0
   // Two clicks per second at first, then check in less often as automation takes over.
   let interval = 15
   function waitFor(label, purchase) {
@@ -588,15 +594,23 @@ test('a fresh run reaches colonies on schedule without trading or seeded resourc
     }
   }
   function research(id) { waitFor(id, () => learn(s, id)) }
-  function construct(id) {
-    research(id)
-    for (const stage of structures[id].stages) {
-      waitFor(stage.name, () => startStage(s, id))
-      advance(s, remaining(s, id))
+  function construct(id, count = structures[id].stages.length) {
+    if (structures[id].foundation && !s.tech[structures[id].foundation]) research(structures[id].foundation)
+    for (let i = s.civilization.stages[id]; i < count; i++) {
+      waitFor(structures[id].stages[i].name, () => startStage(s, id))
+      const left = remaining(s, id)
+      // Early stages get a prompt check-in; later, commission at the next session.
+      advance(s, s.tech.beyond ? Math.ceil(left / interval) * interval : left)
       assert.ok(commissionStage(s, id))
     }
   }
   function click(key, n) { clicks(s, key, n); advance(s, n / 2) }
+  const offSchedule = []
+  function milestone(name, min, max) {
+    const hours = s.time / 3600
+    t.diagnostic(`${name}: ${hours.toFixed(2)}h`)
+    if (hours < min || hours > max) offSchedule.push(`${name} took ${hours.toFixed(2)} hours, target ${min}–${max}`)
+  }
 
   click('ambition', 10)
   build('sling', 1)
@@ -628,7 +642,7 @@ test('a fresh run reaches colonies on schedule without trading or seeded resourc
   research('industry')
   assert.ok(s.time >= 20 * 60 && s.time <= 40 * 60, `Backyard took ${s.time / 60} min`)
 
-  interval = 600
+  interval = 120
   build('plant', 3)
   waitFor('factory workers', () => recruit(s, economy(s), 75))
   assign(s, 'scavengers', 10)
@@ -646,11 +660,22 @@ test('a fresh run reaches colonies on schedule without trading or seeded resourc
   build('freighter', 3)
   build('apollo', 10)
   build('tanks', 25)
+  build('reusable', 10)
+  build('freighter', 10)
+  build('apollo', 25)
+  research('engineering')
+  research('nightOps')
+  build('plant', 4)
+  assert.ok(recruit(s, economy(s), 25))
+  assert.ok(assignCrew(s, 25))
   construct('elevator')
   research('travel')
+  milestone('Travel', 3, 5)
 
-  interval = 3600
-  assign(s, 'scientists', -20)
+  interval = 900
+  assert.ok(assignCrew(s, -25))
+  research('flightTraining')
+  build('school', 50)
   build('dock', 4)
   assert.ok(depart(s, 'belt'))
   advance(s, 300)
@@ -666,8 +691,59 @@ test('a fresh run reaches colonies on schedule without trading or seeded resourc
   advance(s, 60)
   for (let i = 0; i < 2; i++) waitFor('star survey', () => survey(s))
   build('neumann', 10)
-  construct('ring')
+  research('drills')
+  build('generation', 10)
+  construct('ring', 2)
   research('settlement')
   assert.equal(s.phase, 3)
-  assert.ok(s.time >= day && s.time <= 4 * day, `First colony took ${s.time / day} days`)
+  milestone('First colony', 10, 16)
+
+  // Build life support and a supply chain, then shift to hourly check-ins.
+  build('habitat', 1)
+  build('pump', 2)
+  build('vault', 10)
+  build('farm', 5)
+  waitFor('colonists', () => recruit(s, economy(s), 50, true))
+  assign(s, 'biologists', 10)
+  for (const [id, role] of ['mining', 'agriculture', 'research'].entries()) {
+    waitFor(role, () => colonize(s, id, role))
+  }
+  assert.ok(setRoute(s, 0, 1, 50))
+  assert.ok(setRoute(s, 1, 2, 50))
+  research('cultures')
+  build('dock', 25)
+  build('bioreactor', 10)
+  build('hangar', 50)
+  research('autonomy')
+  assert.ok(assignCrew(s, 25))
+  construct('ring')
+  assert.ok(assignCrew(s, -25))
+  research('skin')
+  research('growth')
+  research('limbs')
+  research('hive')
+  research('sequencing')
+  research('liquid')
+  milestone('Evolution', 18, 24)
+
+  interval = 3600
+  build('ark', 10)
+  build('neumann', 25)
+  research('swarm')
+  milestone('Swarm', 24, 48)
+  research('beyond')
+  interval = 6 * 3600 // Four visits per day once the late-game economy runs itself.
+  build('living', 10)
+  build('hangar', 130)
+  build('vault', 50)
+  build('living', 25)
+  research('compression')
+  research('modular')
+  construct('sphere')
+  milestone('Sphere', 48, 72)
+  construct('engine')
+  milestone('Engine', 96, 144)
+  construct('universes')
+  milestone('Artificial Universes', 168, 240)
+  assert.deepEqual(offSchedule, [])
 })

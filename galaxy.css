@@ -1,5 +1,7 @@
 .atlas { container-type: inline-size; }
 .atlas .action { min-height: 44px; }
+.atlas-guide span { flex: 1 1 240px; line-height: 1.5; }
+.atlas-guide .text { color: var(--mint); }
 .atlas-picker {
   position: relative;
   display: grid;

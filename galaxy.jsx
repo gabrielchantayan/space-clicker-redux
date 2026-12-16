@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { resources } from './catalog.js'
 import { affordable } from './model.js'
 import { Product, fmt, list, gains } from './ui.jsx'
-import { specialties, shares, systemLimit, refitCost, surveyCost, survey, system, planet, colonize, shipment, setRoute, removeRoute } from './galaxy.js'
+import { specialties, shares, systemLimit, refitCost, surveyCost, survey, system, planet, canColonize, colonize, shipment, setRoute, removeRoute } from './galaxy.js'
 import './galaxy.css'
 
 const angles = [196, 315, 88, 146, 10]
@@ -59,15 +59,29 @@ function SystemMap({ star, g, selected, select }) {
   </div>
 }
 
+function OutpostGuide({ s, go }) {
+  const ring = s.civilization.stages.ring
+  return <div class="note controls atlas-guide">
+    <span>{ring === 0
+      ? 'Survey systems now. Commission Mass drivers (Orbital Ring 1) to build specialized planetary outposts.'
+      : 'Outposts produce immediately. After Assembly docks (Orbital Ring 2), research Extrasolar Settlement to promote them to colonies at no extra cost and unlock shipping.'}</span>
+    {ring < 2
+      ? <button class="text" onClick={() => go('Projects', s.tech.ring ? 'stage-ring' : 'ring')}>Orbital Ring →</button>
+      : <button class="text" onClick={() => go('Research', 'settlement')}>Extrasolar Settlement →</button>}
+  </div>
+}
+
 function Colony({ s, e, f, act, site }) {
   const g = s.galaxy, current = g.colonies[site.id]
   const [roles, choose] = useState({})
   const role = roles[site.id] ?? current ?? 'mining'
-  const active = current === role
+  const active = current === role, outpost = s.phase === 2
   const cost = current ? refitCost : site.cost
-  const { cargo, product, preferred } = specialties[role]
-  let output = site.output[role], imports = 0, processed = 0
-  if (active) {
+  const { name, cargo, product, preferred } = specialties[role]
+  const title = active ? 'Net production' : current ? `Refit to ${name}` : name
+  const land = `${site.land * (1 + s.tech.radiation)} land`
+  let output = outpost ? site.outpost[role] : site.output[role], imports = 0, processed = 0
+  if (active && !outpost) {
     for (const origin in g.routes) {
       const { to, share } = g.routes[origin]
       if (to !== site.id) continue
@@ -82,7 +96,7 @@ function Colony({ s, e, f, act, site }) {
   return <Fragment>
     <div class="choice atlas-site">
       <div class="controls"><h3>{site.name}</h3>
-        {current ? <strong class="good">Settled · {specialties[current].name}</strong> : 'Unsettled'}
+        {current ? <strong class="good">{outpost ? 'Outpost' : 'Settled'} · {specialties[current].name}</strong> : 'Unsettled'}
       </div>
       <div class="detail">{site.crust} crust · {site.air} · {site.gravity} g · {site.habitability}% habitable</div>
       <div class="atlas-deposits">
@@ -93,18 +107,19 @@ function Colony({ s, e, f, act, site }) {
         {Object.entries(specialties).map(([id, item]) =>
           <button key={id} class="action" aria-pressed={id === role} onClick={() => choose({ ...roles, [site.id]: id })}>{item.name}</button>)}
       </div>
-      <div class="detail">Yield: {factors[role]} · {resources[preferred][0]} imports → ×2 {resources[product][0]}</div>
+      <div class="detail">Yield: {factors[role]}{!outpost && ` · ${resources[preferred][0]} imports → ×2 ${resources[product][0]}`}</div>
     </div>
-    <Product s={s} e={e} icon={cargo} cost={!active && cost}
-      name={`${active ? 'Net production' : current ? 'Refit to ' + specialties[role].name : specialties[role].name} · ${site.land * (1 + s.tech.radiation)} land`}
+    <Product s={s} e={e} icon={outpost ? 'probe' : cargo} cost={!active && cost}
+      name={`${title} · ${outpost ? 'Outpost' : land}`}
       detail={gains(e, f, output)} extra={<Fragment>
-        {current && !active && <div class="detail">Local production before shipping</div>}
+        {outpost && <div class="detail">As a colony: {land} · {gains(e, f, site.output[role])}</div>}
+        {!outpost && current && !active && <div class="detail">Local production before shipping</div>}
         {active && (imports > 0 || g.routes[site.id]) && <div class="detail">{imports} inbound · {g.routes[site.id]?.share || 0}% exported</div>}
         {current && !active && g.routes[site.id] && <span class="locked">New export: {resources[cargo][0]}</span>}
-        {s.phase < 3 && <span class="locked">Requires Extrasolar Settlement</span>}
+        {!canColonize(s) && <span class="locked">Requires Orbital Ring 1 · Mass drivers</span>}
       </Fragment>}>
-      {!active && <button class="action buy" title={list(cost)} disabled={s.phase < 3 || !affordable(s, cost)}
-        onClick={() => act(() => colonize(s, site.id, role))}>{current ? 'Refit' : 'Settle'}</button>}
+      {!active && <button class="action buy" title={list(cost)} disabled={!canColonize(s) || !affordable(s, cost)}
+        onClick={() => act(() => colonize(s, site.id, role))}>{current ? 'Refit' : outpost ? 'Build outpost' : 'Settle'}</button>}
     </Product>
   </Fragment>
 }
@@ -195,6 +210,7 @@ export function Atlas(props) {
       {!complete && <button class="action buy" title={list(cost)} disabled={s.phase < 2 || !affordable(s, cost)}
         onClick={() => { if (act(() => survey(s))) change(g.surveyed - 1) }}>Survey</button>}
     </Product>
+    {s.phase === 2 && <OutpostGuide s={s} go={props.go}/>}
     {star && <Fragment>
       <div class="choice atlas-systems">
         <h3>{star.name} · {star.star}</h3>
@@ -204,7 +220,7 @@ export function Atlas(props) {
             let count = 0
             for (const p of entry.planets) if (g.colonies[p.id]) count++
             return <button key={i} class="action" aria-pressed={index === i} onClick={() => change(i)}>
-              {entry.name} <span class={count === entry.planets.length ? 'good' : ''}>{count}/{entry.planets.length} settled</span>
+              {entry.name} <span class={count === entry.planets.length ? 'good' : ''}>{count}/{entry.planets.length} {s.phase === 2 ? 'outposts' : 'settled'}</span>
             </button>
           })}
         </Picker>

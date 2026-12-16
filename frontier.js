@@ -1,7 +1,7 @@
 import { rockets } from './catalog.js'
 import { structures } from './civilization.js'
 import { galaxyCount, specialties, system, systemLimit } from './galaxy.js'
-import { affordable, log, pay, requireValue } from './model.js'
+import { affordable, log, markUnlock, pay, requireValue } from './model.js'
 import { matchedRoutes } from './requirements.js'
 
 const hour = 3600
@@ -220,6 +220,7 @@ export function welcomeFrontier(s) {
   if (frontierRemaining(s) !== 0) return false
   const f = s.frontier, trip = expeditions[f.history.length]
   f.history.push(f.flight)
+  markUnlock(s, trip.name)
   f.flight = null
   log(s, `${trip.name} · ${trip.report}`, 'gold')
   return true

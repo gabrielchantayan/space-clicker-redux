@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { day, economy, newGame } from './game.js'
 import { decode, encode } from './save.js'
-import { structures, paths, buildDuration } from './civilization.js'
+import { structures, paths } from './civilization.js'
 import { system } from './galaxy.js'
 import { expeditions, frontierGoal, frontierPrestige, frontierRemaining, launchFrontier, assistFrontier, welcomeFrontier, loadFrontier } from './frontier.js'
 
@@ -147,7 +147,7 @@ test('the four-flight finale in an old save opens the second half, with distinct
   assert.ok(launchFrontier(state, 0))
 })
 
-test('fastest fresh campaign takes at least twelve days; a convoy sacrifices speed for more prestige', () => {
+test('Frontier rewards convoy patience while express flights can finish in under a week', () => {
   function complete(charter) {
     const s = network()
     for (const trip of expeditions) {
@@ -167,14 +167,9 @@ test('fastest fresh campaign takes at least twelve days; a convoy sacrifices spe
     return s
   }
   const express = complete(0), convoy = complete(1)
-  const early = newGame()
-  let construction = 0
-  for (const item of Object.values(structures)) {
-    for (const stage of item.stages) construction += buildDuration(item.phase < 3 ? early : express, stage)
-  }
-  assert.ok(construction + express.time >= 12 * day)
+  assert.ok(express.time < 7 * day)
   assert.ok(express.time < convoy.time)
-  assert.ok(construction + convoy.time <= 21 * day)
+  assert.ok(convoy.time <= 10 * day)
   assert.ok(frontierPrestige(convoy) > frontierPrestige(express))
   assert.ok(economy(convoy).mult.dna > economy(express).mult.dna)
 })

@@ -3,7 +3,8 @@ import { h, Fragment } from 'preact'
 import { ArrowRight, Check, LockKeyhole } from 'lucide-preact'
 import { buildings, resources, rockets, research, projects, evolution } from './catalog.js'
 import { hireCost, storageNeeded } from './game.js'
-import { structures, remaining } from './civilization.js'
+import { constructionProgress, structures, remaining } from './civilization.js'
+import { researchCost } from './investments.js'
 import { missingRequirement } from './requirements.js'
 import { frontierGoal } from './frontier.js'
 import { fmt, clock } from './ui.jsx'
@@ -11,8 +12,8 @@ import { fmt, clock } from './ui.jsx'
 const chapters = [
   ['Backyard', 'Build your first rockets and research Even Better Rockets.'],
   ['Industry', 'Build both A Paul-O rockets, three Freighters and the Space Elevator. Research Interplanetary Travel.'],
-  ['Exploration', 'Complete three expeditions, survey two systems and finish the Orbital Ring for Extrasolar Settlement.'],
-  ['Colonization', 'Grow 50 colonists, link three Atlas colonies and build the Dyson Swarm.'],
+  ['Exploration', 'Return three expeditions and survey two systems. Ring stage 1 opens Atlas outposts; stage 2 enables Extrasolar Settlement.'],
+  ['Colonization', 'Grow 50 colonists, link three Atlas colonies and build the Dyson Swarm. Finish the Ring to unlock evolution and civilization paths.'],
   ['Dyson Sphere', 'Complete the Sphere, Elevator, Orbital Ring and biological evolution.'],
   ['Stellar Engine', 'Commission the starlifting array, magnetic nozzle and fusion drive.'],
   ['Artificial Universes', 'Commission all three stages of Artificial Universes.'],
@@ -70,16 +71,18 @@ function technology(s, e, id) {
     return { page: goal.page, item: goal.item, title: goal.label, hint: goal.hint, label: `${count} / ${goal.target}`, progress: count / goal.target }
   }
   const page = projects[id] ? 'Projects' : evolution[id] ? 'Evolution' : 'Research'
-  const { name, cost } = research[id]
-  return purchase(s, e, page, id, name, advice[id] || 'Build the foundation to unlock its first construction stage.', cost)
+  return purchase(s, e, page, id, research[id].name, advice[id] || 'Build the foundation to unlock its first construction stage.', researchCost(s, id))
 }
 function project(s, e, id) {
   const n = s.civilization.stages[id], { stages, foundation, name } = structures[id]
   if (foundation && !s.tech[foundation]) return technology(s, e, foundation)
   const stage = stages[n], left = remaining(s, id), item = `stage-${id}`
   if (left === null) return purchase(s, e, 'Projects', item, stage.name, `${name} · Stage ${n + 1} of ${stages.length}`, stage.cost)
-  return { page: 'Projects', item, title: stage.name, hint: left ? `${name} under construction. You can build other projects in parallel.` : `Commission this stage of the ${name}.`,
-    progress: 1 - left / s.civilization.building[id].duration, label: left ? clock(Math.ceil(left)) : 'Ready' }
+  const hint = id === 'ring' && n === 1 ? 'Build outposts in the Atlas while the docks take shape.'
+    : id === 'ring' && s.phase === 3 ? 'Match trade routes in the Atlas to finish the Ring faster.'
+    : `${name} under construction. Assign a crew or invest in engineering in Projects.`
+  return { page: 'Projects', item, title: stage.name, hint: left ? hint : `Commission this stage of the ${name}.`,
+    progress: constructionProgress(s, id), label: left ? clock(Math.ceil(left)) : 'Ready' }
 }
 function objective(s, e, index) {
   if (index === 0) {
@@ -95,7 +98,8 @@ function objective(s, e, index) {
     return technology(s, e, s.tech.extraction || (goal && !goal.project) ? 'settlement' : 'extraction')
   }
   if (index === 3) {
-    if (!s.tech.beyond && missingRequirement(s, 'beyond')) return technology(s, e, 'beyond')
+    if (s.population < 50) return { page: 'Colonies', title: 'Grow your colony', hint: 'Build a Habitat and Water Pump, then grow your population.', progress: s.population / 50, label: `${s.population} / 50` }
+    if (!finished(s, 'ring') && !missingRequirement(s, 'swarm')) return project(s, e, 'ring')
     return technology(s, e, 'swarm')
   }
   if (index === 4) {

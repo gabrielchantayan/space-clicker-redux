@@ -8,6 +8,8 @@ import mark from './orbit.svg'
 import { followScenery } from './scenery.js'
 import { Resources, Navigation, Shop, Activity } from './panels.jsx'
 import { Roadmap } from './campaign.jsx'
+import { RunMetrics } from './metrics.jsx'
+import { observeResearch } from './metrics.js'
 import { frontierOpen } from './frontier.js'
 import { fmt, clock } from './ui.jsx'
 import { log } from './model.js'
@@ -23,17 +25,15 @@ function panorama({ scene, prestige, phase, time }) {
 }
 
 let s = newGame(), initialMessage = '', saveBlocked = false
-function summarizeIdle(elapsed) {
+function summarizeIdle(elapsed, credit) {
   if (elapsed < 60) return
-  const reduced = Math.min(elapsed, Math.max(0, s.time - s.lastAction - activeWindow))
-  const credit = elapsed - reduced * (1 - idleEfficiency)
   log(s, `Away ${clock(elapsed)} · ${clock(Math.round(credit))} of full-rate production.`, 'good')
 }
 function restore(text) {
-  const { state, elapsed } = decode(text)
+  const { state, elapsed, credit } = decode(text)
   s = state
   s.events = s.events.filter(row => !/^(Backyard rocket program started|Stare at the sky 10 times|Phase 0\d ·)/.test(row.message))
-  summarizeIdle(elapsed)
+  summarizeIdle(elapsed, credit)
 }
 try {
   const saved = localStorage.getItem(saveKey)
@@ -48,9 +48,9 @@ let e = economy(s), then = Date.now(), run = 0, popup = '', notice = initialMess
 let audio, lastSound = 0, lastSecond = -1
 const root = document.getElementById('game')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-function tick(now = Date.now()) {
+function tick(now = Date.now(), offline = false) {
   const { moon, europa } = s.away
-  const updated = advance(s, (now - then) / 1000, e)
+  const updated = advance(s, (now - then) / 1000, e, offline)
   // A click can straddle an automatic purchase. Its handler still holds the last rendered economy.
   if (updated !== e) Object.assign(e, updated)
   if (updated !== e || moon !== s.away.moon || europa !== s.away.europa) updateScene()
@@ -96,6 +96,7 @@ function act(fn, structural = true) {
       e = economy(s)
       updateScene()
     }
+    observeResearch(s, e.pending)
     if (s.launches > previousLaunches && s.motion && !reduced.matches) {
       root.querySelector('.panorama').animate({ filter: ['brightness(1.24)', 'brightness(1)'] }, 650)
     }
@@ -155,7 +156,7 @@ function Transfer() {
   }
   return <Fragment>
     <p>Local autosave every 15s · Up to {offlineLimit / day} days offline.</p>
-    <p>Night shift: after {activeWindow / 60} minutes without input, production runs at {idleEfficiency * 100}%. Flights and building timers keep full speed. Interact to resume full production.</p>
+    <p>Night shift: {idleEfficiency(s) * 100}% production after {activeWindow / 60} minutes without input. Flights and construction keep full speed. {!s.tech.autonomy && 'Research Night Operations and Autonomous Operations for up to 100%.'}</p>
     <button class="action" onClick={download}><Download/>Export save</button>
     <h3>Import save</h3><input type="file" accept=".json,application/json" onChange={async event => {
       const file = event.currentTarget.files[0]
@@ -188,10 +189,11 @@ function Modal({ title }) {
       {title === 'Settings' && <SettingsBody/>}
       {title === 'Roadmap' && <Roadmap s={s} e={e} go={go}/>}
       {title === 'Statistics' && <Fragment>{Object.entries(stats).map(([key, v]) => <div class="stat" key={key}>{key}<b>{v}</b></div>)}
+        <RunMetrics s={s}/>
         <h3>Production multipliers</h3>{Object.keys(resources).filter(k => resources[k][1] <= s.phase).map(k => <div class="stat" key={k}>{resources[k][0]}<b>×{fmt(e.mult[k],2)}</b></div>)}
       </Fragment>}
       {title === 'Reset game' && <Fragment><p>Permanently erase this local game, including achievements and prestige?</p><button class="action" onClick={() => restart(newGame())}>Erase game</button></Fragment>}
-      {title === 'Prestige' && <Fragment><p>Restart with ×{1 + s.prestige + prestigeGain(s)} production? Keep achievements, contract bonuses, blueprints and settings. Colonies, construction, Frontier progress and automation rules reset.</p><button class="action" onClick={() => restart(resetRun(s))}>Prestige and restart</button></Fragment>}
+      {title === 'Prestige' && <Fragment><p>Restart with ×{1 + s.prestige + prestigeGain(s)} production and faster construction? Keep achievements, Construction Engineering, contract bonuses, blueprints and settings. Colonies, projects, investments, run statistics, Frontier progress and automation rules reset.</p><button class="action" onClick={() => restart(resetRun(s))}>Prestige and restart</button></Fragment>}
     </div>
   </dialog>
 }
@@ -271,9 +273,9 @@ window.addEventListener('pagehide', () => save())
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) save()
   else {
-    const elapsed = Date.now() - then
-    tick()
-    summarizeIdle(Math.min(offlineLimit, elapsed / 1000))
+    const now = Date.now(), elapsed = now - then, before = s.metrics.fullRateSeconds
+    tick(now, true)
+    summarizeIdle(Math.min(offlineLimit, elapsed / 1000), s.metrics.fullRateSeconds - before)
     draw()
   }
 })

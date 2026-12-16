@@ -1,4 +1,4 @@
-import { add, log, pay, requireValue } from './model.js'
+import { add, log, markUnlock, pay, requireValue } from './model.js'
 
 const stems = ['Var', 'Tal', 'Mer', 'Esh', 'Pel', 'Ost', 'Cal', 'Syr', 'Nim', 'Ves', 'Ith', 'Sol', 'Mir', 'Lyr', 'Cor', 'Ash', 'Fenn', 'Jun', 'Thal', 'Rin', 'Kes', 'Aer', 'Dov', 'Zen']
 const endings = ['ion', 'a', 'us', 'ea', 'is', 'os', 'une', 'ara', 'en', 'alis']
@@ -58,8 +58,15 @@ function generate(seed, index) {
       research: { data: specialties.research.base * science, dna: 4 * science },
       manufacturing: { circuits: specialties.manufacturing.base * industry, ship: 0.2 * industry / gravity },
     }
+    // Remote farms collect DNA samples until colonists can grow food and biomass.
+    const outpost = {
+      mining: { minerals: output.mining.minerals / 2 },
+      agriculture: { dna: fertility },
+      research: { data: output.research.data / 2 },
+      manufacturing: { ship: output.manufacturing.ship / 2 },
+    }
     planets.push({ id: index * orbits.length + i, orbit: orbits[i], name: `${name} ${orbits[i]}`,
-      gravity, crust, air: atmospheres[air], habitability, ore, water, crystals, land, cost, output })
+      gravity, crust, air: atmospheres[air], habitability, ore, water, crystals, land, cost, output, outpost })
   }
   return { name, star: stars[star], planets }
 }
@@ -77,8 +84,12 @@ export function system(g, index) {
 export function planet(g, id) {
   if (Number.isSafeInteger(id)) return system(g, Math.floor(id / orbits.length))?.planets[id % orbits.length]
 }
+// A planet is paid for once. Its saved specialty carries over at settlement.
+export function canColonize(s) {
+  return s.phase >= 3 || (s.phase === 2 && s.civilization.stages.ring >= 1)
+}
 export function galaxyCount(s) {
-  return Object.keys(s.galaxy.colonies).length
+  return s.phase >= 3 ? Object.keys(s.galaxy.colonies).length : 0
 }
 export function surveyCost(g) {
   return { data: 2e7 * (g.surveyed + 1) ** 2, fuel: 5000 * (g.surveyed + 1) }
@@ -96,11 +107,13 @@ function validRole(role) {
 }
 export function colonize(s, id, role) {
   const g = s.galaxy, site = planet(g, id)
-  if (s.phase < 3 || !site || !validRole(role) || g.colonies[id] === role) return false
+  if (!canColonize(s) || !site || !validRole(role) || g.colonies[id] === role) return false
   const refit = !!g.colonies[id]
   if (!pay(s, refit ? refitCost : site.cost)) return false
   g.colonies[id] = role
-  log(s, `${refit ? 'Refitted' : 'Settled'} ${site.name} · ${specialties[role].name}.`, 'good')
+  if (s.phase === 2 && !refit && Object.keys(g.colonies).length === 1) markUnlock(s, 'First planetary outpost')
+  const action = refit ? 'Refitted' : s.phase === 2 ? 'Built an outpost on' : 'Settled'
+  log(s, `${action} ${site.name} · ${specialties[role].name}.`, 'good')
   return true
 }
 
@@ -112,12 +125,16 @@ export function setRoute(s, from, to, share) {
   const g = s.galaxy, old = g.routes[from]
   if (s.phase < 3 || !validRoute(g, from, to, share) || (old?.to === to && old.share === share)) return false
   g.routes[from] = { to, share }
+  if (s.metrics && s.metrics.firstRoute === null) {
+    s.metrics.firstRoute = s.time
+    markUnlock(s, 'First trade route')
+  }
   log(s, `${planet(g, from).name} → ${planet(g, to).name} · shipping ${share}%.`, 'good')
   return true
 }
 export function removeRoute(s, from) {
   const g = s.galaxy
-  if (!Number.isInteger(from) || !Object.hasOwn(g.routes, from)) return false
+  if (s.phase < 3 || !Number.isInteger(from) || !Object.hasOwn(g.routes, from)) return false
   delete g.routes[from]
   log(s, `Stopped exports from ${planet(g, from).name}.`)
   return true
@@ -138,6 +155,10 @@ export function applyGalaxy(s, passive) {
   let land = 0
   for (const id in g.colonies) {
     const site = planet(g, +id)
+    if (s.phase === 2) {
+      add(passive, site.outpost[g.colonies[id]], 1)
+      continue
+    }
     land += site.land
     add(passive, site.output[g.colonies[id]], 1)
     const lane = g.routes[id]
@@ -162,12 +183,12 @@ export function loadGalaxy(raw, s) {
   requireValue(record(colonies) && record(routes))
   const g = { seed, surveyed, colonies: {}, routes: {} }
   for (const id of Object.keys(colonies)) {
-    requireValue(s.phase >= 3 && String(+id) === id && planet(g, +id) && validRole(colonies[id]))
+    requireValue(canColonize(s) && String(+id) === id && planet(g, +id) && validRole(colonies[id]))
     g.colonies[id] = colonies[id]
   }
   for (const id of Object.keys(routes)) {
     const lane = routes[id]
-    requireValue(String(+id) === id && record(lane, 2) && validRoute(g, +id, lane.to, lane.share))
+    requireValue(s.phase >= 3 && String(+id) === id && record(lane, 2) && validRoute(g, +id, lane.to, lane.share))
     g.routes[id] = { to: lane.to, share: lane.share }
   }
   return g

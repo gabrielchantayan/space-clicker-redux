@@ -13,6 +13,8 @@ import { Frontier } from './frontier.jsx'
 import { frontierRemaining } from './frontier.js'
 import { requirements, missingRequirement } from './requirements.js'
 import { Specialization, Megastructures } from './civilization.jsx'
+import { Investments } from './investments.jsx'
+import { rareChance, researchCost } from './investments.js'
 import { remaining } from './civilization.js'
 import { resources, markets, buildings, salvage, jobs, careers, upgrades, evolution, projects, missions, offers, worlds, milestones, phases } from './catalog.js'
 import { idle, assign, hireCost, maxFlat, recruit, jobInput, crewBonus, crewRate, clickYield, gather, quote, unlocked, buy, learn, promote, multiplier, productionUnits, salvageCost, salvageLimit, recycle, growthCost, settle, depart, trade, worldCost, totalWorlds, prestigeGain, resting, idleEfficiency, flightTime, expeditionMinerals, expeditionDNA, badges, ownership } from './game.js'
@@ -53,7 +55,7 @@ function bubble(el, n) {
   text.onanimationend = () => text.remove()
 }
 export function Resources({ s, e, f, act, moving }) {
-  const efficiency = resting(s) ? idleEfficiency : 1
+  const efficiency = resting(s) ? idleEfficiency(s) : 1
   return <section class="panel resources">
     <div class="heading"><h2><Boxes/>Resources</h2>
       {efficiency < 1 && <small>Night shift · {efficiency * 100}%</small>}
@@ -195,10 +197,11 @@ function Research({ s, e, act, items, open, go }) {
   function row(id) {
     const item = items[id]
     const done = s.tech[id], locked = !unlocked(s, item)
+    const cost = !done && researchCost(s, id)
     const effect = Object.entries(item.mult || {}).map(([k, v]) => `×${fmt(v,2)} ${resources[k][0]}`)
     if (item.effect) effect.push(item.effect)
     if (unlocks[id]) effect.push(`Unlock ${unlocks[id].join(', ')}`)
-    return <Product key={id} item={id} icon={item.icon} name={item.name} s={s} e={e} cost={!done && item.cost} detail={effect.join(' · ')}
+    return <Product key={id} item={id} icon={item.icon} name={item.name} s={s} e={e} cost={cost} detail={effect.join(' · ')}
       extra={!done && <Fragment>
         {locked && <button class="locked" onClick={() => go(items === evolution ? 'Evolution' : 'Research', item.requires)}>
           <LockKeyhole size={12}/>Requires {items[item.requires].name} →
@@ -207,7 +210,7 @@ function Research({ s, e, act, items, open, go }) {
           {goal.label} {Math.min(goal.count(s), goal.target)}/{goal.target} · {goal.page} →
         </button>)}
       </Fragment>}>
-      {done ? <span class="done"><Check/>Done</span> : <button class="action buy" title={list(item.cost)} disabled={locked || !!missingRequirement(s, id) || !affordable(s,item.cost)} onClick={() => act(() => learn(s,id))}>{items === projects ? 'Build' : items === evolution ? 'Evolve' : 'Buy'}</button>}
+      {done ? <span class="done"><Check/>Done</span> : <button class="action buy" title={list(cost)} disabled={locked || !!missingRequirement(s, id) || !affordable(s,cost)} onClick={() => act(() => learn(s,id))}>{items === projects ? 'Build' : items === evolution ? 'Evolve' : 'Buy'}</button>}
     </Product>
   }
   if (items === upgrades) {
@@ -248,7 +251,7 @@ function Trade({ s, e, act }) {
 function Expeditions({ s, e, act }) {
   return <Fragment>
     {Object.entries(missions).map(([id,m]) => <Product key={id} icon="ship" name={m.name} s={s} detail={`−${m.ships} ${m.ships === 1 ? 'ship' : 'ships'} · ${m.crew} crew · ${clock(flightTime(s,m))}`}
-      extra={<Fragment>+{fmt(expeditionMinerals(s,m))} exotics · +{expeditionDNA(s,m)} DNA (20% ×5)
+      extra={<Fragment>+{fmt(expeditionMinerals(s,m))} exotics · +{expeditionDNA(s,m)} DNA ({fmt(rareChance(s) * 100, 2)}% ×5)
         {expeditionMinerals(s,m) + s.stock.minerals > e.cap.minerals && <span class="locked">Orbital Hangar needed for full haul</span>}</Fragment>}>
       <button class="action" disabled={!!s.away[id] || idle(s) < m.crew || s.stock.ship < m.ships} onClick={() => act(() => depart(s,id))}>{s.away[id] ? clock(Math.ceil(s.away[id] - s.time)) : 'Launch'}</button>
     </Product>)}
@@ -271,9 +274,23 @@ function Colonies({ s, e, f, act, go }) {
   </Fragment>
 }
 function Projects(props) {
-  return <Fragment><Research {...props} items={projects}/><Megastructures {...props}/></Fragment>
+  const { s, go } = props
+  return <Fragment>
+    {s.phase === 2 && s.civilization.stages.ring > 0 && <div class="note controls">
+      <button class="text" onClick={() => go('Atlas')}>Build planetary outposts →</button>
+      {s.civilization.stages.ring >= 2 && <button class="text" onClick={() => go('Research', 'settlement')}>Research Extrasolar Settlement →</button>}
+    </div>}
+    <Research {...props} items={projects}/>
+    <Megastructures {...props}/>
+    <Investments {...props}/>
+  </Fragment>
 }
 function Evolution(props) {
+  if (props.s.civilization.stages.ring < 3) return <div class="note">
+    <button class="text" onClick={() => props.go('Projects', 'stage-ring')}>Finish the Orbital Ring to unlock evolution and civilization paths →</button>
+    <p>Connect matching Atlas colonies to speed up construction.</p>
+    <button class="action" onClick={() => props.open('Prestige')}>Prestige · +{prestigeGain(props.s)}</button>
+  </div>
   return <Fragment><Specialization {...props}/><Research {...props} items={evolution}/></Fragment>
 }
 function projectReady(s) {

@@ -3,9 +3,10 @@ import { h, Fragment } from 'preact'
 import { useState } from 'preact/hooks'
 import { ArrowUp, X } from 'lucide-preact'
 import { jobs, missions, resources, research } from './catalog.js'
-import { automate, idle, quote, unlocked } from './game.js'
+import { automate, idle, idleEfficiency, quote, unlocked } from './game.js'
 import { affordable } from './model.js'
 import { missingRequirement } from './requirements.js'
+import { researchCost } from './investments.js'
 import { orderCatalog, nextCycle, setOrder } from './automation.js'
 import { clock, fmt, storageHint } from './ui.jsx'
 
@@ -58,12 +59,12 @@ function orderStatus(s, e, { group, id, target }) {
   if (item.land > e.land) return 'Needs land'
   const goal = group === 'tech' && missingRequirement(s, id)
   if (goal) return `${goal.label} ${goal.count(s)}/${goal.target} · ${goal.page}`
-  const cost = group === 'tech' ? item.cost : quote(s, e, group, id, 1).cost
+  const cost = group === 'tech' ? researchCost(s, id) : quote(s, e, group, id, 1).cost
   const hint = storageHint(s, e, cost)
   const status = affordable(s, cost, 1, s.automation.reserve) ? 'Ready' : affordable(s, cost) ? 'Reserved' : 'Saving'
   return <Fragment>{fmt(owned)} / {fmt(target)} · {status}{hint}</Fragment>
 }
-export function Automation({ s, e, act }) {
+export function Automation({ s, e, act, go }) {
   const auto = s.automation
   const [hire, setHire] = useState(String(auto.hire))
   const edit = fn => () => act(() => { fn(); return true }, false)
@@ -75,6 +76,11 @@ export function Automation({ s, e, act }) {
       <button class="action" onClick={edit(() => { auto.enabled = !auto.enabled })}>{auto.enabled ? 'Pause' : 'Start automation'}</button>
       <button class="action" onClick={() => act(() => automate(s, e))}>Run now</button>
     </div>
+    {s.phase >= 1 && <div class="note controls">
+      Night shift · {idleEfficiency(s) * 100}% production
+      {!s.tech.nightOps ? <button class="text" onClick={() => go('Research', 'nightOps')}>Research Night Operations →</button>
+        : s.phase >= 2 && !s.tech.autonomy && <button class="text" onClick={() => go('Research', 'autonomy')}>Research Autonomous Operations →</button>}
+    </div>}
     <RuleEditor s={s} act={act}/>
     {auto.orders.length > 0 && <h3 class="section-title">Purchase priority</h3>}
     {auto.orders.map((rule, i) => <PriorityRow key={`${rule.group}:${rule.id}`} name={orderCatalog[rule.group][rule.id].name} detail={orderStatus(s,e,rule)}

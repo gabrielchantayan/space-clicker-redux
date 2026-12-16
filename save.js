@@ -4,11 +4,13 @@ import { requireValue } from './model.js'
 import { loadAutomation } from './automation.js'
 import { loadGalaxy } from './galaxy.js'
 import { loadDispatch } from './dispatch.js'
-import { loadCivilization } from './civilization.js'
+import { loadCivilization, processConstruction } from './civilization.js'
+import { investments } from './investments.js'
+import { loadMetrics, observeResearch } from './metrics.js'
 import { loadFrontier } from './frontier.js'
 import { followScenery } from './scenery.js'
 
-const sections = { galaxy: loadGalaxy, civilization: loadCivilization, frontier: loadFrontier, dispatch: loadDispatch, automation: loadAutomation }
+const sections = { metrics: loadMetrics, civilization: loadCivilization, galaxy: loadGalaxy, frontier: loadFrontier, dispatch: loadDispatch, automation: loadAutomation }
 
 export const saveKey = 'space-clicker.v1'
 export function encode(s, now = Date.now()) {
@@ -24,7 +26,7 @@ export function decode(text, now = Date.now()) {
   for (const key in s) {
     if (Object.hasOwn(sections, key)) continue
     const value = raw[key]
-    if (key === 'workshop' && value === undefined) continue
+    if ((key === 'workshop' || key === 'investments') && value === undefined) continue
     if (key === 'lastAction') {
       // Old saves start their first night shift at the last save, not run start.
       s.lastAction = value === undefined ? s.time : value
@@ -51,6 +53,7 @@ export function decode(text, now = Date.now()) {
         requireValue(Number.isFinite(n) && n >= 0 && n < 1e100)
         if (key === 'away') requireValue(n === 0 || n > raw.time)
         else if (key === 'tech') requireValue(n === 0 || n === 1)
+        else if (key === 'investments') requireValue(Number.isSafeInteger(n) && (!n || (s.phase >= investments[id].phase && 2 ** (n - 1) < 1e100)))
         else if (key !== 'stock' && key !== 'finds') requireValue(Number.isSafeInteger(n) && n <= 1e12)
         s[key][id] = n
       }
@@ -66,18 +69,24 @@ export function decode(text, now = Date.now()) {
   requireValue(s.phase < phases.length && s.career < careers.length && s.trade < offers.length)
   requireValue(gates.every((key, i) => Boolean(s.tech[key]) === (i < s.phase)))
   for (const key in sections) {
-    if (raw[key] !== undefined) s[key] = sections[key](raw[key], s)
+    if (raw[key] !== undefined || key === 'metrics') s[key] = sections[key](raw[key], s)
   }
   achievements(s, true)
-  const e = economy(s)
+  let e = economy(s)
   requireValue(s.workers <= e.capacity && idle(s) >= 0 && e.land >= 0 && s.population <= e.housing)
   for (const key in s.stock) requireValue(s.stock[key] <= e.cap[key])
   const elapsed = Math.max(0, Math.min(offlineLimit, (now - s.saved) / 1000))
   // Rebuild the milestone baseline before applying offline purchases.
   if (typeof raw.scene === 'string') s.scene = raw.scene
   const updateScene = s.scene && followScenery(s)
-  advance(s, elapsed, e)
+  observeResearch(s, e.pending)
+  if (processConstruction(s, false)) {
+    achievements(s)
+    e = economy(s)
+  }
+  const before = s.metrics.fullRateSeconds
+  advance(s, elapsed, e, true)
   if (updateScene) updateScene()
   s.saved = now
-  return { state: s, elapsed }
+  return { state: s, elapsed, credit: s.metrics.fullRateSeconds - before }
 }

@@ -220,6 +220,14 @@ dialog::backdrop { background: #050913bc; }
 .modal-content p.negative { color: #ff967f; }
 .options { margin-top: 18px; border-top: 1px solid var(--edge); padding-top: 10px; }
 .stat,.badge { padding: 10px 0; font-size: 13px; }
+.stat b { flex-shrink: 0; }
+.report { padding-block: 12px; border-top: 1px solid var(--line); overflow-x: auto; }
+.report summary { color: var(--blue); cursor: pointer; }
+.report table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: right; }
+.report th { font-weight: 500; color: var(--soft); }
+.report :is(th, td) { padding: 7px 3px; border-bottom: 1px solid var(--line); }
+.report :is(th, td):first-child { text-align: left; }
+.report:last-of-type { margin-bottom: 12px; }
 .badge { gap: 16px; color: var(--soft); }
 .badge strong { color: var(--ink); }
 .badge span { flex: 1; }

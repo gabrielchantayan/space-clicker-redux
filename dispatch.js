@@ -1,5 +1,5 @@
 import { resources } from './catalog.js'
-import { add, counts, log, pay, requireValue } from './model.js'
+import { add, counts, credit, log, pay, requireValue } from './model.js'
 
 // Goals count things already accomplished; claiming never consumes them.
 export const contracts = {
@@ -213,7 +213,7 @@ export function claimContract(s, id) {
   if (!canClaim(s, id)) return false
   const item = contracts[id]
   s.dispatch.status[id] = 1
-  s.stock.dolans += item.dolans
+  credit(s, 'dolans', item.dolans)
   const reward = item.plan ? `${item.plan.name} blueprint` : `+${item.bonus[1]}% ${resources[item.bonus[0]][0]}`
   log(s, `${item.name}: +${item.dolans} Dolans · ${reward}.`, 'gold')
   return true
@@ -258,7 +258,7 @@ export function resolveEvent(s, e, id, index) {
   const { name, options } = encounters[id]
   const choice = options[index]
   if (blockedReward(s, e, choice.reward) || (choice.cost && !pay(s, choice.cost))) return false
-  add(s.stock, choice.reward, 1)
+  for (const key in choice.reward) credit(s, key, choice.reward[key])
   if (choice.focus) d.focus = choice.focus
   d.answered++
   d.seen.push(id)
